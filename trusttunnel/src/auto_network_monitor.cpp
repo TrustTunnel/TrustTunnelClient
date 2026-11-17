@@ -16,14 +16,40 @@
 #include <WinSock2.h>
 #endif // _WIN32
 
+#include "common/logger.h"
 #include "net/network_manager.h"
 #include "vpn/trusttunnel/auto_network_monitor.h"
 
 namespace ag {
 
-AutoNetworkMonitor::AutoNetworkMonitor(TrustTunnelClient *client, std::string bound_if)
+static const Logger g_netmon_log("AUTO_NETMON");
+
+AutoNetworkMonitor::AutoNetworkMonitor(
+        TrustTunnelClient *client, std::string bound_if, std::optional<std::string> device_name)
         : m_client(client)
-        , m_bound_if(std::move(bound_if)) {
+        , m_bound_if(std::move(bound_if))
+        , m_device_name(std::move(device_name)) {
+}
+
+bool AutoNetworkMonitor::is_own_tunnel(std::string_view if_name) const {
+    // No tun listener: a host tun0 is a real interface.
+    if (!m_device_name.has_value()) {
+        return false;
+    }
+    // A configured name matches that string only, so tt0 is ours and tunl0 is not.
+    if (!m_device_name->empty()) {
+        return if_name == *m_device_name;
+    }
+    // Empty device_name: the kernel assigns tun plus digits. Not tunl0, tunnel0, or utun.
+    if (if_name.size() < 4 || if_name.compare(0, 3, "tun") != 0) {
+        return false;
+    }
+    for (char c : if_name.substr(3)) {
+        if (c < '0' || c > '9') {
+            return false;
+        }
+    }
+    return true;
 }
 
 AutoNetworkMonitor::~AutoNetworkMonitor() {
@@ -55,8 +81,22 @@ bool AutoNetworkMonitor::start() {
 
     m_network_monitor = ag::utils::create_network_monitor(
             [this, is_bound_if_override](const std::string &if_name, bool is_connected) {
-                if (!is_bound_if_override) {
-                    update_interface(if_name);
+                {
+                    std::lock_guard lock(m_last_mu);
+                    if (is_own_tunnel(if_name)) {
+                        dbglog(g_netmon_log, "ignore tunnel iface change: {} connected={}", if_name, is_connected);
+                        return;
+                    }
+                    if (is_connected && m_last_connected && if_name == m_last_if_name) {
+                        dbglog(g_netmon_log, "ignore redundant CONNECTED on {}", if_name);
+                        return;
+                    }
+                    if (!is_bound_if_override) {
+                        update_interface(if_name);
+                    }
+                    m_last_if_name = if_name;
+                    m_last_connected = is_connected;
+                    m_uplink_known = true;
                 }
                 m_client->notify_network_change(is_connected ? ag::VPN_NS_CONNECTED : ag::VPN_NS_NOT_CONNECTED);
             });
@@ -65,12 +105,20 @@ bool AutoNetworkMonitor::start() {
         return false;
     }
 
+    // Read the default on this loop after start(), and do not overwrite a callback that already ran.
     event_loop::dispatch_sync(m_network_monitor_loop.get(), [this, is_bound_if_override]() {
         m_network_monitor->start(vpn_event_loop_get_base(m_network_monitor_loop.get()));
-        if (!is_bound_if_override) {
-            auto if_name = m_network_monitor->get_default_interface();
-            update_interface(if_name);
+        std::lock_guard lock(m_last_mu);
+        if (!m_uplink_known) {
+            std::string initial_if = m_network_monitor->get_default_interface();
+            if (!initial_if.empty() && !is_own_tunnel(initial_if)
+                    && (is_bound_if_override || update_interface(initial_if))) {
+                m_last_if_name = std::move(initial_if);
+                m_last_connected = true;
+                m_uplink_known = true;
+            }
         }
+        dbglog(g_netmon_log, "initial uplink {} connected={}", m_last_if_name, m_last_connected);
     });
 
     return true;

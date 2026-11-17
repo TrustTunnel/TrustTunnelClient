@@ -229,12 +229,15 @@ static void NSData_VpnPacket_destructor(void *arg, uint8_t *) {
         };
 
         std::string bound_if;
+        std::optional<std::string> device_name;
         if (const auto *tun = std::get_if<ag::TrustTunnelConfig::TunListener>(&trusttunnel_config->listener)) {
             bound_if = tun->bound_if;
+            device_name = tun->device_name;
         }
 
         self->_native_client = std::make_unique<ag::TrustTunnelClient>(std::move(*trusttunnel_config), std::move(callbacks));
-        self->_network_monitor = std::make_unique<ag::AutoNetworkMonitor>(self->_native_client.get(), std::move(bound_if));
+        self->_network_monitor = std::make_unique<ag::AutoNetworkMonitor>(
+                self->_native_client.get(), std::move(bound_if), std::move(device_name));
         if (!self->_network_monitor->start()) {
             errlog(g_logger, "Failed to start network monitor");
             return nil;

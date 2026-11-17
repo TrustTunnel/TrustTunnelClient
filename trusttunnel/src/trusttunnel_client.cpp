@@ -265,13 +265,15 @@ int run_client(const cxxopts::ParseResult &cli_args) {
     };
 
     std::string bound_if;
+    std::optional<std::string> device_name;
     if (const auto *tun = std::get_if<TrustTunnelConfig::TunListener>(&config.listener)) {
         bound_if = tun->bound_if;
+        device_name = tun->device_name;
     }
 
     auto client = std::make_shared<TrustTunnelClient>(std::move(config), std::move(callbacks));
     g_client = client;
-    AutoNetworkMonitor network_monitor(client.get(), std::move(bound_if));
+    AutoNetworkMonitor network_monitor(client.get(), std::move(bound_if), std::move(device_name));
     if (!network_monitor.start()) {
         errlog(g_logger, "Failed to start network monitor");
         return 1;

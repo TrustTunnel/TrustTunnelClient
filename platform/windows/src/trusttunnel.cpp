@@ -154,12 +154,15 @@ trusttunnel_t *trusttunnel_start_ex(const char *toml_config, bool fall_into_reco
     auto vpn = std::make_unique<trusttunnel_t>();
 
     std::string bound_if;
+    std::optional<std::string> device_name;
     if (const auto *tun = std::get_if<ag::TrustTunnelConfig::TunListener>(&trusttunnel_config->listener)) {
         bound_if = tun->bound_if;
+        device_name = tun->device_name;
     }
 
     vpn->client = std::make_unique<ag::TrustTunnelClient>(std::move(*trusttunnel_config), std::move(callbacks));
-    vpn->network_monitor = std::make_unique<ag::AutoNetworkMonitor>(vpn->client.get(), std::move(bound_if));
+    vpn->network_monitor =
+            std::make_unique<ag::AutoNetworkMonitor>(vpn->client.get(), std::move(bound_if), std::move(device_name));
     if (!vpn->network_monitor->start()) {
         errlog(g_logger, "Failed to start network monitor");
         return nullptr;
