@@ -121,7 +121,7 @@ ag::VpnError ag::quic_connector_connect(
     settings.initial_max_stream_data_uni = QUIC_STREAM_WINDOW_SIZE;
     settings.initial_max_streams_bidi = QUIC_MAX_STREAMS_NUM;
     settings.max_window = QUIC_CONNECTION_WINDOW_SIZE;
-    settings.max_stream_window = QUIC_STREAM_WINDOW_SIZE;
+    settings.max_stream_window = QUIC_STREAM_MAX_WINDOW_SIZE;
 
     // Set up callbacks for the ping phase
     ag::http::Http3Client::Callbacks callbacks{
