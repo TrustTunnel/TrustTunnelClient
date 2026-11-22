@@ -97,6 +97,9 @@ private:
     DeclPtr<event, &event_free> m_quic_timer;
     std::string m_credentials;
     std::optional<HealthCheckInfo> m_health_check_info;
+    /// Steady-clock ms of the last delivered application data.
+    /// A QUIC ACK or keepalive does not update this.
+    std::optional<int64_t> m_last_app_progress_steady_ms;
     bool m_in_handler = false;
     bool m_closed = false; // @todo: seems like it can be replaced by a separate state
     std::optional<int> m_cert_verify_error;
@@ -130,6 +133,10 @@ private:
     void update_flow_control(uint64_t id, TcpFlowCtrlInfo info) override;
     void do_health_check() override;
     void cancel_health_check() override;
+    /// @param hard `REQUEST_CANCELLED` when dropping a probe; `NO_ERROR` when app data proved liveness.
+    void cancel_health_check_impl(bool hard);
+    /// Record delivered application data. Soft-cancels an in-flight probe unless @p soft_cancel_hc is false.
+    void note_app_progress(bool soft_cancel_hc = true);
     [[nodiscard]] VpnConnectionStats get_connection_stats() const override;
     void on_icmp_request(IcmpEchoRequestEvent &event) override;
     void handle_sleep() override;
@@ -177,6 +184,7 @@ private:
             ServerUpstream *upstream, const TunnelAddress *dst_addr, std::string_view app_name);
     static int mux_send_data_callback(ServerUpstream *upstream, uint64_t stream_id, U8View data);
     static void mux_consume_callback(ServerUpstream *, uint64_t, size_t);
+    static void mux_close_stream_callback(ServerUpstream *upstream, uint64_t stream_id);
 };
 
 } // namespace ag
