@@ -26,6 +26,10 @@ struct TrustTunnelConfig {
         std::vector<Endpoint> endpoints;
         ag::UniquePtr<X509_STORE, &X509_STORE_free> ca_store;
         ag::VpnUpstreamProtocol upstream_protocol = ag::VPN_UP_HTTP2;
+        /** 0 keeps the library default (`VPN_DEFAULT_ENDPOINT_UPSTREAM_TIMEOUT_MS`). */
+        uint32_t timeout_ms = 0;
+        /** 0 keeps the library default (`VPN_DEFAULT_HEALTH_CHECK_TIMEOUT_MS`). */
+        uint32_t health_check_timeout_ms = 0;
         ag::VpnTlsProfile tls_profile = ag::VPN_TLS_PROFILE_CHROME;
         std::string client_random;
         std::string client_random_mask;

@@ -25,6 +25,7 @@
 using namespace ag; // NOLINT(google-build-using-namespace)
 
 static constexpr uint32_t DEFAULT_MTU = 1350;
+static constexpr int64_t MAX_ENDPOINT_TIMEOUT_MS = 600000;
 static const Logger g_logger("TRUSTTUNNEL_CLIENT"); // NOLINT(readability-identifier-naming)
 
 static const std::unordered_map<std::string_view, VpnUpstreamProtocol> UPSTREAM_PROTO_MAP = {
@@ -34,13 +35,9 @@ static const std::unordered_map<std::string_view, VpnUpstreamProtocol> UPSTREAM_
 };
 
 static const std::unordered_map<std::string_view, VpnTlsProfile> TLS_PROFILE_MAP = {
-        {"chrome", VPN_TLS_PROFILE_CHROME},
-        {"chrome_canary", VPN_TLS_PROFILE_CHROME_CANARY},
-        {"safari", VPN_TLS_PROFILE_SAFARI},
-        {"firefox", VPN_TLS_PROFILE_FIREFOX},
-        {"okhttp", VPN_TLS_PROFILE_OKHTTP},
-        {"openssl", VPN_TLS_PROFILE_OPENSSL_DEFAULT},
-        {"boringssl", VPN_TLS_PROFILE_BORINGSSL_DEFAULT},
+        {"chrome", VPN_TLS_PROFILE_CHROME}, {"chrome_canary", VPN_TLS_PROFILE_CHROME_CANARY},
+        {"safari", VPN_TLS_PROFILE_SAFARI}, {"firefox", VPN_TLS_PROFILE_FIREFOX}, {"okhttp", VPN_TLS_PROFILE_OKHTTP},
+        {"openssl", VPN_TLS_PROFILE_OPENSSL_DEFAULT}, {"boringssl", VPN_TLS_PROFILE_BORINGSSL_DEFAULT},
         {"default", VPN_TLS_PROFILE_BORINGSSL_DEFAULT}, // Deprecated alias of "boringssl"
 };
 
@@ -279,13 +276,34 @@ static std::optional<TrustTunnelConfig::Location> build_endpoint(const toml::tab
         location.ca_store = load_certificate(*x);
     }
 
-    if (auto upstream_protocol = config["upstream_protocol"].value<std::string_view>();
-            upstream_protocol && UPSTREAM_PROTO_MAP.contains(*upstream_protocol)) {
-        location.upstream_protocol = UPSTREAM_PROTO_MAP.at(*upstream_protocol);
-    } else {
-        errlog(g_logger, "Unexpected endpoint upstream protocol value: {}",
-                streamable_to_string(config["upstream_protocol"]));
-        return std::nullopt;
+    // A missing key keeps the HTTP/2 default. An old config has no such key.
+    if (config.contains("upstream_protocol")) {
+        auto upstream_protocol = config["upstream_protocol"].value<std::string_view>();
+        if (upstream_protocol && UPSTREAM_PROTO_MAP.contains(*upstream_protocol)) {
+            location.upstream_protocol = UPSTREAM_PROTO_MAP.at(*upstream_protocol);
+        } else {
+            errlog(g_logger, "upstream_protocol must be \"auto\", \"http2\", or \"http3\"; got {}",
+                    streamable_to_string(config["upstream_protocol"]));
+            return std::nullopt;
+        }
+    }
+
+    if (config.contains("timeout_ms")) {
+        const auto *timeout_ms = config["timeout_ms"].as_integer();
+        if (timeout_ms == nullptr || timeout_ms->get() < 0 || timeout_ms->get() > MAX_ENDPOINT_TIMEOUT_MS) {
+            errlog(g_logger, "timeout_ms must be an integer from 0 to {}", MAX_ENDPOINT_TIMEOUT_MS);
+            return std::nullopt;
+        }
+        location.timeout_ms = static_cast<uint32_t>(timeout_ms->get());
+    }
+    if (config.contains("health_check_timeout_ms")) {
+        const auto *health_check_timeout_ms = config["health_check_timeout_ms"].as_integer();
+        if (health_check_timeout_ms == nullptr || health_check_timeout_ms->get() < 0
+                || health_check_timeout_ms->get() > MAX_ENDPOINT_TIMEOUT_MS) {
+            errlog(g_logger, "health_check_timeout_ms must be an integer from 0 to {}", MAX_ENDPOINT_TIMEOUT_MS);
+            return std::nullopt;
+        }
+        location.health_check_timeout_ms = static_cast<uint32_t>(health_check_timeout_ms->get());
     }
 
     // TLS fingerprint profile is optional and defaults to Chrome.

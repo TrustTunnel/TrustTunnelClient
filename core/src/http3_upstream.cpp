@@ -123,8 +123,13 @@ bool Http3Upstream::open_session(std::optional<Millis>) {
     m_h3_settings.max_window = QUIC_CONNECTION_WINDOW_SIZE;
     m_h3_settings.max_stream_window = QUIC_STREAM_WINDOW_SIZE;
 
-    // Handoff — reuse connection pre-established by ping
-    if (this->vpn->quic_connector->client) {
+    // A failed QUIC ping can leave a paused TCP handshake. This session does not continue it.
+    if (!this->vpn->quic_connector) {
+        this->vpn->tcp_socket.reset();
+    }
+
+    // The ping handoff is optional. HTTP/3 still opens a new session when it is absent.
+    if (this->vpn->quic_connector && this->vpn->quic_connector->client) {
         m_h3_client = std::move(this->vpn->quic_connector->client);
         std::vector<uint8_t> first_packet = std::move(this->vpn->quic_connector->first_packet);
         m_ssl_object = m_h3_client->get_ssl(); // non-owning; Http3Client owns SSL

@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `[endpoint].timeout_ms` and `[endpoint].health_check_timeout_ms`. `0` keeps
+  the library default (30s and 7s). A health-check timeout is not applied
+  above `timeout_ms`.
+
 ### Changed
 
 ### Deprecated
@@ -15,6 +19,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Removed
 
 ### Fixed
+
+- A configuration that omits `upstream_protocol` is accepted and uses HTTP/2.
+- `upstream_protocol = "auto"` probes HTTP/2 and HTTP/3, with a 100ms advantage for HTTP/2.
+- `upstream_protocol = "http3"` stays on HTTP/3 when the ping does not hand
+  off a QUIC session.
 
 ### Security
 

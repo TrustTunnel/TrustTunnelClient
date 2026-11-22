@@ -124,7 +124,9 @@ The configuration file uses TOML format. Below are all available settings.
 | `client_random_auth_key` | string | `""` | TLS client random auth key (hex). When set, part of `client_random` is derived from this key, the SNI, and other random bytes via HKDF+AES. Takes priority over `client_random`; only one should be set. |
 | `skip_verification` | bool | `false` | Skip endpoint certificate verification (accepts any cert) |
 | `certificate` | string | `null` | Endpoint certificate in PEM format (uses system store if empty) |
-| `upstream_protocol` | string | `"http2"` | Protocol: `http2` or `http3` |
+| `upstream_protocol` | string | `"http2"` | Protocol: `auto`, `http2`, or `http3`. A missing key means `http2`. `auto` probes both and gives HTTP/2 a 100ms advantage. `http3` stays on HTTP/3 when the ping has no QUIC session. |
+| `timeout_ms` | int | `0` | Milliseconds to wait for an endpoint connection, and the minimum gap between health checks. An integer from 0 to 600000. `0` uses the library default (30s). |
+| `health_check_timeout_ms` | int | `0` | Milliseconds a health check may take before recovery. An integer from 0 to 600000. `0` uses the library default (7s). The applied value is not greater than `timeout_ms`. |
 | `tls_profile` | string | `"chrome"` | TLS ClientHello fingerprint to mimic: `chrome`, `chrome_canary`, `safari`, `firefox`, `okhttp`, `openssl`, or `boringssl` (no mimicry). `default` is a deprecated alias of `boringssl`. Included in the deep-link when it differs from `chrome` |
 | `anti_dpi` | bool | `false` | Enable anti-DPI (Deep Packet Inspection) measures |
 | `name` | string | `null` | Human-readable server display name. Included in the deep-link when exporting with `--export-deeplink` |

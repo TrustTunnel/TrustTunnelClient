@@ -392,8 +392,9 @@ client_random_auth_key = "aabbccdd"
 }
 
 /// Build a configuration that `build_config` accepts: it needs a VPN mode, an endpoint and a listener.
-/// `endpoint_extra` is appended to the `[endpoint]` table.
-static std::optional<TrustTunnelConfig> build_full_config(std::string_view endpoint_extra) {
+/// `protocol_assignment` is inserted before `endpoint_extra`. Pass an empty assignment to omit the key.
+static std::optional<TrustTunnelConfig> build_full_config(
+        std::string_view endpoint_extra, std::string_view protocol_assignment = "upstream_protocol = \"http2\"\n") {
     std::string config = std::string(R"(
 vpn_mode = "general"
 
@@ -402,8 +403,8 @@ hostname = "vpn.example.com"
 addresses = ["1.2.3.4:443"]
 username = "alice"
 password = "s3cr3t"
-upstream_protocol = "http2"
 )");
+    config.append(protocol_assignment);
     config.append(endpoint_extra).append(R"(
 [listener.socks]
 address = "127.0.0.1:1080"
@@ -437,4 +438,47 @@ TEST(TrustTunnelConfigParseTest, DeprecatedDefaultTlsProfileIsAcceptedAsBoringss
 
 TEST(TrustTunnelConfigParseTest, UnknownTlsProfileIsRejected) {
     EXPECT_FALSE(build_full_config("tls_profile = \"netscape\"\n").has_value());
+}
+
+TEST(TrustTunnelConfigParseTest, MissingUpstreamProtocolDefaultsToHttp2) {
+    std::optional config = build_full_config("", "");
+    ASSERT_TRUE(config.has_value());
+    EXPECT_EQ(VPN_UP_HTTP2, config->location.upstream_protocol);
+    EXPECT_EQ(0u, config->location.timeout_ms);
+    EXPECT_EQ(0u, config->location.health_check_timeout_ms);
+}
+
+TEST(TrustTunnelConfigParseTest, AutoAndHttp3AreAccepted) {
+    std::optional automatic = build_full_config("", "upstream_protocol = \"auto\"\n");
+    ASSERT_TRUE(automatic.has_value());
+    EXPECT_EQ(VPN_UP_AUTO, automatic->location.upstream_protocol);
+
+    std::optional http3 = build_full_config("", "upstream_protocol = \"http3\"\n");
+    ASSERT_TRUE(http3.has_value());
+    EXPECT_EQ(VPN_UP_HTTP3, http3->location.upstream_protocol);
+}
+
+TEST(TrustTunnelConfigParseTest, UnknownUpstreamProtocolIsRejected) {
+    EXPECT_FALSE(build_full_config("", "upstream_protocol = \"quic\"\n").has_value());
+}
+
+TEST(TrustTunnelConfigParseTest, TimeoutsAreForwarded) {
+    std::optional config = build_full_config("timeout_ms = 15000\nhealth_check_timeout_ms = 9000\n");
+    ASSERT_TRUE(config.has_value());
+    EXPECT_EQ(15000u, config->location.timeout_ms);
+    EXPECT_EQ(9000u, config->location.health_check_timeout_ms);
+    EXPECT_TRUE(build_full_config("timeout_ms = 0\nhealth_check_timeout_ms = 600000\n").has_value());
+}
+
+TEST(TrustTunnelConfigParseTest, TimeoutsOutsideRangeAreRejected) {
+    EXPECT_FALSE(build_full_config("timeout_ms = -1\n").has_value());
+    EXPECT_FALSE(build_full_config("timeout_ms = 600001\n").has_value());
+    EXPECT_FALSE(build_full_config("health_check_timeout_ms = -1\n").has_value());
+    EXPECT_FALSE(build_full_config("health_check_timeout_ms = 600001\n").has_value());
+}
+
+TEST(TrustTunnelConfigParseTest, NonIntegerTimeoutsAreRejected) {
+    EXPECT_FALSE(build_full_config("timeout_ms = true\n").has_value());
+    EXPECT_FALSE(build_full_config("timeout_ms = 1.5\n").has_value());
+    EXPECT_FALSE(build_full_config("health_check_timeout_ms = false\n").has_value());
 }

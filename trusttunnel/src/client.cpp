@@ -268,6 +268,9 @@ Error<TrustTunnelClient::ConnectResultError> TrustTunnelClient::connect_to_serve
                     .name = hostnames[target.host_index].c_str(),
                     .remote_id = remote_ids[target.host_index].c_str(),
                     .has_ipv6 = m_config.location.has_ipv6,
+                    // Ping reads this when main_protocol is auto. The zero value is HTTP/2,
+                    // so leaving it unset never starts the HTTP/3 probe.
+                    .preferred_protocol = m_config.location.upstream_protocol,
                     .tls_profile = m_config.location.tls_profile,
             });
             if (!m_config.location.client_random.empty()) {
@@ -297,6 +300,8 @@ Error<TrustTunnelClient::ConnectResultError> TrustTunnelClient::connect_to_serve
                                             .endpoints = {endpoints.data(), uint32_t(endpoints.size())},
                                             .relays = {relays.data(), uint32_t(relays.size())},
                                     },
+                            .timeout_ms = m_config.location.timeout_ms,
+                            .health_check_timeout_ms = m_config.location.health_check_timeout_ms,
                             .username = m_config.location.username.c_str(),
                             .password = m_config.location.password.c_str(),
                             .recovery =

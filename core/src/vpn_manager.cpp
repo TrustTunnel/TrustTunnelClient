@@ -117,9 +117,21 @@ vpn_client::EndpointConnectionConfig Vpn::make_client_upstream_config() const {
     if (endpoint->has_ipv6) {
         ip_availability.set(IPV6);
     }
+    // Configured HTTP/3 does not need the ping's QUIC object. Auto follows the ping:
+    // HTTP/3 only when that object is present. Anything else stays HTTP/2.
+    VpnUpstreamProtocol chosen = this->upstream_config->main_protocol;
+#ifndef DISABLE_HTTP3
+    if (chosen == VPN_UP_AUTO) {
+        chosen = this->client.quic_connector ? VPN_UP_HTTP3 : VPN_UP_HTTP2;
+    }
+    if (chosen != VPN_UP_HTTP3) {
+        chosen = VPN_UP_HTTP2;
+    }
+#else
+    chosen = VPN_UP_HTTP2;
+#endif
     return {
-            .main_protocol =
-                    VpnUpstreamProtocolConfig{.type = this->client.quic_connector ? VPN_UP_HTTP3 : VPN_UP_HTTP2},
+            .main_protocol = VpnUpstreamProtocolConfig{.type = chosen},
             .fallback = VpnUpstreamFallbackConfig{},
             .endpoint = std::move(endpoint),
             .timeout = Millis{this->upstream_config->timeout_ms},
