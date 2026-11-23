@@ -91,15 +91,10 @@ protected:
     }
 
     void TearDown() override {
-        bool were_some = !g_upstreams.empty();
-        while (!g_upstreams.empty()) {
-            EXPECT_NO_FATAL_FAILURE(close_upstream(g_upstreams.begin()->first));
-        }
-
-        run_event_loop_once();
-
-        if (were_some) {
-            EXPECT_TRUE(is_raised(SERVER_EVENT_SESSION_CLOSED)) << std::hex << this->events;
+        // A soft close replaces the child, so drain the pool with a fatal error.
+        if (!g_upstreams.empty()) {
+            EXPECT_NO_FATAL_FAILURE(notify_session_error(g_upstreams.begin()->first, VPN_EC_AUTH_REQUIRED));
+            run_event_loop_once();
         }
         g_upstreams.clear();
     }
@@ -306,57 +301,42 @@ TEST_F(UpstreamMuxTest, LeastLoaded) {
     }
 }
 
-// Check that the session closed event is not raised after a non-fatal error on some (but not all) upstreams
+// A non-fatal error on one child of a full pool replaces that child.
 TEST_F(UpstreamMuxTest, NonFatalErrorOnSomeUpstreams) {
     for (size_t i = 0; i
             < UpstreamMultiplexer::NEW_UPSTREAM_CONNECTIONS_NUM_THRESHOLD * UpstreamMultiplexer::DEFAULT_UPSTREAMS_NUM;
             ++i) {
         ASSERT_NO_FATAL_FAILURE(open_connection());
     }
+    ASSERT_EQ(g_upstreams.size(), UpstreamMultiplexer::DEFAULT_UPSTREAMS_NUM);
 
-    // all but one upstreams raise errors
-    while (g_upstreams.size() > 1) {
-        int id = g_upstreams.begin()->first;
-        ASSERT_NO_FATAL_FAILURE(notify_session_error(id, VPN_EC_ERROR));
-        run_event_loop_once();
-    }
+    int id = g_upstreams.begin()->first;
+    ASSERT_NO_FATAL_FAILURE(notify_session_error(id, VPN_EC_ERROR));
+    run_event_loop_once();
 
+    ASSERT_EQ(g_upstreams.size(), UpstreamMultiplexer::DEFAULT_UPSTREAMS_NUM);
+    ASSERT_EQ(g_upstreams.count(id), 0u);
     ASSERT_FALSE(is_raised(SERVER_EVENT_SESSION_CLOSED)) << std::hex << events;
 }
 
-// Check that the session closed event is raised after a non-fatal error on all the upstreams
+// A non-fatal error on the last child ends the session.
 TEST_F(UpstreamMuxTest, NonFatalErrorOnAllUpstreams) {
-    for (size_t i = 0; i
-            < UpstreamMultiplexer::NEW_UPSTREAM_CONNECTIONS_NUM_THRESHOLD * UpstreamMultiplexer::DEFAULT_UPSTREAMS_NUM;
-            ++i) {
-        ASSERT_NO_FATAL_FAILURE(open_connection());
-    }
+    ASSERT_EQ(g_upstreams.size(), 1u);
 
-    // all upstreams raise errors
-    while (!g_upstreams.empty()) {
-        int id = g_upstreams.begin()->first;
-        ASSERT_NO_FATAL_FAILURE(notify_session_error(id, VPN_EC_ERROR));
-        run_event_loop_once();
-    }
+    int id = g_upstreams.begin()->first;
+    ASSERT_NO_FATAL_FAILURE(notify_session_error(id, VPN_EC_ERROR));
+    run_event_loop_once();
 
+    ASSERT_TRUE(g_upstreams.empty());
     ASSERT_TRUE(is_raised(SERVER_EVENT_SESSION_CLOSED)) << std::hex << events;
 }
 
-// Check that the session closed event is raised after all the upstreams were closed
+// Closing the last child raises session closed. Closing one of several replaces it.
 TEST_F(UpstreamMuxTest, AllUpstreamsClose) {
-    for (size_t i = 0; i
-            < UpstreamMultiplexer::NEW_UPSTREAM_CONNECTIONS_NUM_THRESHOLD * UpstreamMultiplexer::DEFAULT_UPSTREAMS_NUM;
-            ++i) {
-        ASSERT_NO_FATAL_FAILURE(open_connection());
-    }
-
-    // all upstreams close
-    while (!g_upstreams.empty()) {
-        ASSERT_NO_FATAL_FAILURE(close_upstream(g_upstreams.begin()->first));
-    }
-
+    ASSERT_EQ(g_upstreams.size(), 1u);
+    ASSERT_NO_FATAL_FAILURE(close_upstream(g_upstreams.begin()->first));
     run_event_loop_once();
-
+    ASSERT_TRUE(g_upstreams.empty());
     ASSERT_TRUE(is_raised(SERVER_EVENT_SESSION_CLOSED)) << std::hex << events;
 }
 
@@ -375,7 +355,7 @@ TEST_F(UpstreamMuxTest, FatalErrorOnSomeUpstream) {
     ASSERT_TRUE(is_raised(SERVER_EVENT_ERROR)) << std::hex << events;
 }
 
-// Check that new upstreams appear instead of closed ones
+// Closing one child of a full pool opens a replacement and does not end the session.
 TEST_F(UpstreamMuxTest, NewUpstreamsInsteadClosed) {
     for (size_t i = 0; i
             < UpstreamMultiplexer::NEW_UPSTREAM_CONNECTIONS_NUM_THRESHOLD * UpstreamMultiplexer::DEFAULT_UPSTREAMS_NUM;
@@ -384,13 +364,26 @@ TEST_F(UpstreamMuxTest, NewUpstreamsInsteadClosed) {
     }
     ASSERT_EQ(g_upstreams.size(), UpstreamMultiplexer::DEFAULT_UPSTREAMS_NUM);
 
-    // close all but one upstreams
-    while (g_upstreams.size() > 1) {
-        ASSERT_NO_FATAL_FAILURE(close_upstream(g_upstreams.begin()->first));
+    std::unordered_set<int> before_close;
+    for (const auto &[id, _] : g_upstreams) {
+        before_close.insert(id);
     }
-
+    int closed_id = g_upstreams.begin()->first;
+    ASSERT_NO_FATAL_FAILURE(close_upstream(closed_id));
     run_event_loop_once();
+
+    ASSERT_EQ(g_upstreams.size(), UpstreamMultiplexer::DEFAULT_UPSTREAMS_NUM);
+    ASSERT_EQ(g_upstreams.count(closed_id), 0u);
     ASSERT_FALSE(is_raised(SERVER_EVENT_SESSION_CLOSED)) << std::hex << events;
+
+    int replacement_id = -1;
+    for (const auto &[id, _] : g_upstreams) {
+        if (before_close.count(id) == 0) {
+            replacement_id = id;
+        }
+    }
+    ASSERT_NE(replacement_id, -1);
+    ASSERT_NO_FATAL_FAILURE(notify_session_opened(replacement_id));
 
     for (size_t i = 0; i
             < UpstreamMultiplexer::NEW_UPSTREAM_CONNECTIONS_NUM_THRESHOLD * UpstreamMultiplexer::DEFAULT_UPSTREAMS_NUM;
@@ -438,15 +431,28 @@ TEST_F(UpstreamMuxTest, FallbackToUnconnectedUpstream) {
     }
     ASSERT_EQ(g_upstreams.size(), 2);
 
-    // leave only unconnected upstream
+    // Drop the connected child. Replenish must not stick, or the unconnected child is not alone.
+    std::unordered_set<int> before_close;
+    for (const auto &[id, _] : g_upstreams) {
+        before_close.insert(id);
+    }
+    g_open_session_result = false;
     ASSERT_NO_FATAL_FAILURE(close_upstream(first_upstream_id));
     run_event_loop_once();
+    for (auto it = g_upstreams.begin(); it != g_upstreams.end();) {
+        if (before_close.count(it->first) == 0) {
+            it = g_upstreams.erase(it);
+        } else {
+            ++it;
+        }
+    }
     ASSERT_EQ(g_upstreams.size(), 1);
 
     first_upstream_id = g_upstreams.begin()->first;
-    int next_expected_upstream_id = first_upstream_id + 1;
-    // fail the next `open_session` call
-    g_open_session_result = false;
+    std::unordered_set<int> before_connect;
+    for (const auto &[id, _] : g_upstreams) {
+        before_connect.insert(id);
+    }
 
     // new client connection should initiate new upstream creation as current one is at the cap
     // of connections
@@ -454,8 +460,14 @@ TEST_F(UpstreamMuxTest, FallbackToUnconnectedUpstream) {
     // check new connection is not rejected immediately as the selected upstream is still not connected
     ASSERT_NE(conn_id, NON_ID);
     ASSERT_EQ(g_upstreams.size(), 2);
-    ASSERT_EQ(g_upstreams.count(next_expected_upstream_id), 1);
-    g_upstreams.erase(next_expected_upstream_id);
+    int failed_open_id = -1;
+    for (const auto &[id, _] : g_upstreams) {
+        if (before_connect.count(id) == 0) {
+            failed_open_id = id;
+        }
+    }
+    ASSERT_NE(failed_open_id, -1);
+    g_upstreams.erase(failed_open_id);
 
     // check that `open_connection` was not called as the upstream is still not connected
     ASSERT_EQ(g_upstreams[first_upstream_id].connections.size(), 0) << first_upstream_id;

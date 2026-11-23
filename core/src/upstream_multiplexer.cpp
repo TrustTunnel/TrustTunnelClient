@@ -1,6 +1,7 @@
 #include "upstream_multiplexer.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <numeric>
 
@@ -253,7 +254,12 @@ void UpstreamMultiplexer::on_icmp_request(IcmpEchoRequestEvent &event) {
     event.result = -1;
 }
 
-void UpstreamMultiplexer::close_upstream(int upstream_id) {
+static int allocate_upstream_id() {
+    static std::atomic<int> next_upstream_id = 0;
+    return next_upstream_id.fetch_add(1, std::memory_order_relaxed);
+}
+
+void UpstreamMultiplexer::close_upstream(int upstream_id, bool replenish) {
     log_ups(this, upstream_id, dbg, "...");
 
     auto it = m_upstreams_pool.find(upstream_id);
@@ -268,6 +274,14 @@ void UpstreamMultiplexer::close_upstream(int upstream_id) {
     log_mux(this, dbg, "Remaining upstreams={}, connections={}, pending connections={}", m_upstreams_pool.size(),
             m_connections.size(), m_pending_connections.size());
     if (!m_upstreams_pool.empty()) {
+        // select_upstream_for_connection prefers an existing underloaded child.
+        if (replenish && m_session_open && m_upstreams_pool.size() < m_max_upstreams_num) {
+            const int new_id = allocate_upstream_id();
+            log_mux(this, dbg, "Opening replacement upstream id={}", new_id);
+            if (!open_new_upstream(new_id, std::nullopt)) {
+                log_mux(this, warn, "Failed to open replacement upstream id={}", new_id);
+            }
+        }
         return;
     }
 
@@ -328,7 +342,7 @@ void UpstreamMultiplexer::child_upstream_handler(void *arg, ServerEvent what, vo
             }
         }
 
-        mux->close_upstream(ctx->id);
+        mux->close_upstream(ctx->id, /*replenish=*/true);
         break;
     }
     case SERVER_EVENT_CONNECTION_CLOSED: {
@@ -369,13 +383,13 @@ void UpstreamMultiplexer::child_upstream_handler(void *arg, ServerEvent what, vo
                 const auto it = mux->m_upstreams_pool.begin();
                 it->second->upstream->close_session();
                 auto upstream_id = it->first;
-                mux->close_upstream(upstream_id);
+                mux->close_upstream(upstream_id, /*replenish=*/false);
             }
         } else {
             log_mux(mux, info, "Error on upstream id={} is non-fatal, closing upstream: ({}) {}", ctx->id,
                     event->error.code, event->error.text);
             pool_it->second->upstream->close_session();
-            mux->close_upstream(ctx->id);
+            mux->close_upstream(ctx->id, /*replenish=*/true);
         }
         break;
     }
@@ -437,8 +451,7 @@ int UpstreamMultiplexer::select_upstream_for_connection() {
     }
 
     // otherwise, create a new one
-    static std::atomic<int> next_upstream_id = 0;
-    return next_upstream_id.fetch_add(1, std::memory_order_relaxed);
+    return allocate_upstream_id();
 }
 
 bool UpstreamMultiplexer::open_new_upstream(int id, std::optional<Millis> timeout) {

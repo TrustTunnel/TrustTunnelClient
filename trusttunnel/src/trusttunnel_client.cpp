@@ -282,7 +282,8 @@ int run_client(const cxxopts::ParseResult &cli_args) {
         errlog(g_logger, "{}", res->str());
         return 1;
     }
-    res = client->connect(TrustTunnelClient::AutoSetup{}, TrustTunnelClient::ConnectOptions{});
+    res = client->connect(
+            TrustTunnelClient::AutoSetup{}, TrustTunnelClient::ConnectOptions{.fall_into_recovery = true});
     if (res) {
         errlog(g_logger, "{}", res->str());
         return 1;
@@ -390,6 +391,12 @@ static std::function<void(VpnVerifyCertificateEvent *)> get_verify_certificate_c
     };
 }
 
+static bool is_fatal_disconnect_error(int code) {
+    return code == VPN_EC_AUTH_REQUIRED || code == VPN_EC_LOCATION_UNAVAILABLE
+            || code == VPN_EC_CERTIFICATE_VERIFICATION_FAILED || code == VPN_EC_CERTIFICATE_NOT_YET_VALID
+            || code == VPN_EC_EVENT_LOOP_FAILURE;
+}
+
 static std::function<void(VpnStateChangedEvent *)> get_state_changed_callback() {
     return [](VpnStateChangedEvent *event) {
         switch (event->state) {
@@ -397,7 +404,14 @@ static std::function<void(VpnStateChangedEvent *)> get_state_changed_callback() 
             if (event->error.code != 0) {
                 errlog(g_logger, "Error: {} {}", event->error.code, safe_to_string_view(event->error.text));
             }
-            stop_trusttunnel_client();
+            if (is_fatal_disconnect_error(event->error.code) || !keep_running.load()) {
+                stop_trusttunnel_client();
+            } else if (auto client = g_client.lock()) {
+                infolog(g_logger, "Non-fatal disconnect (code={}), reconnecting", event->error.code);
+                client->request_reconnect();
+            } else {
+                stop_trusttunnel_client();
+            }
             break;
         case VPN_SS_WAITING_RECOVERY:
             infolog(g_logger, "Waiting recovery: to next={}ms error={} {}",

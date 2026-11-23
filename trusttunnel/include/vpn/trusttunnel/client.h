@@ -87,6 +87,8 @@ public:
 
     int disconnect();
 
+    void request_reconnect();
+
     void notify_network_change(VpnNetworkState state);
 
     void notify_sleep();

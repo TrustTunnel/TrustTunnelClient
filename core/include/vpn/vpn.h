@@ -668,8 +668,11 @@ WIN_EXPORT Vpn *vpn_open(const VpnSettings *settings);
 WIN_EXPORT ag::VpnError vpn_connect(Vpn *vpn, const VpnConnectParameters *parameters);
 
 /**
- * Forcibly initiate the next session recovery attempt. Do nothing if the VPN client is not between
- * recovery attempts (e.g., not in `VPN_SS_WAITING_RECOVERY` state).
+ * Forcibly reconnect, or run the next recovery attempt.
+ * - `VPN_SS_DISCONNECTED`: start a new connect.
+ * - `VPN_SS_WAITING_RECOVERY`: run the next recovery attempt.
+ * - `VPN_SS_CONNECTED`, `VPN_SS_RECOVERING`, `VPN_SS_CONNECTING`: tear the session down into recovery.
+ * Other states are left as they are.
  * @param vpn VPN client
  */
 WIN_EXPORT void vpn_force_reconnect(Vpn *vpn);

@@ -62,6 +62,12 @@ int TrustTunnelClient::disconnect() {
     return 0;
 }
 
+void TrustTunnelClient::request_reconnect() {
+    if (Vpn *vpn = m_vpn.load()) {
+        vpn_force_reconnect(vpn);
+    }
+}
+
 void TrustTunnelClient::notify_network_change(VpnNetworkState state) {
     if (m_vpn) {
         vpn_notify_network_change(m_vpn, state);

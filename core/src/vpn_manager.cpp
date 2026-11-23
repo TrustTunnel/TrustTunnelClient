@@ -321,13 +321,15 @@ VpnError vpn_connect(Vpn *vpn, const VpnConnectParameters *parameters) {
 
     vpn_manager::ConnectRetryInfo retry_info;
     switch (parameters->retry_info.policy) {
-    case VPN_CRP_SEVERAL_ATTEMPTS:
+    case VPN_CRP_SEVERAL_ATTEMPTS: {
+        size_t attempts_num = (parameters->retry_info.attempts_num <= 0) ? VPN_DEFAULT_CONNECT_ATTEMPTS_NUM
+                                                                         : size_t(parameters->retry_info.attempts_num);
         retry_info = vpn_manager::ConnectSeveralAttempts{
-                .attempts_left = (parameters->retry_info.attempts_num <= 0)
-                        ? VPN_DEFAULT_CONNECT_ATTEMPTS_NUM
-                        : size_t(parameters->retry_info.attempts_num),
+                .attempts_left = attempts_num,
+                .attempts_num = attempts_num,
         };
         break;
+    }
     case VPN_CRP_FALL_INTO_RECOVERY:
         retry_info = vpn_manager::ConnectFallIntoRecovery{};
         break;
@@ -358,7 +360,32 @@ void vpn_force_reconnect(Vpn *vpn) {
     std::unique_lock l(vpn->stop_guard);
 
     vpn->submit([vpn]() {
-        vpn->fsm.perform_transition(vpn_fsm::CE_DO_RECOVERY, nullptr);
+        const auto state = (VpnSessionState) vpn->fsm.get_state();
+        if (state == VPN_SS_DISCONNECTED) {
+            log_vpn(vpn, info, "force_reconnect from DISCONNECTED, CE_DO_CONNECT");
+            vpn->pending_error.reset();
+            if (auto *several_attempts = std::get_if<vpn_manager::ConnectSeveralAttempts>(&vpn->connect_retry_info)) {
+                several_attempts->attempts_left = several_attempts->attempts_num;
+                if (several_attempts->attempts_left > 0) {
+                    several_attempts->attempts_left -= 1;
+                }
+            }
+            vpn->fsm.perform_transition(vpn_fsm::CE_DO_CONNECT, nullptr);
+        } else if (state == VPN_SS_WAITING_RECOVERY) {
+            log_vpn(vpn, info, "force_reconnect from WAITING_RECOVERY, CE_DO_RECOVERY");
+            vpn->fsm.perform_transition(vpn_fsm::CE_DO_RECOVERY, nullptr);
+        } else if (state == VPN_SS_CONNECTED || state == VPN_SS_RECOVERING || state == VPN_SS_CONNECTING) {
+            if (state == VPN_SS_CONNECTING) {
+                // This state enters recovery only when the policy is fall-into-recovery.
+                vpn->connect_retry_info = vpn_manager::ConnectFallIntoRecovery{};
+            }
+            log_vpn(vpn, info, "force_reconnect from {}, CE_CLIENT_DISCONNECTED", magic_enum::enum_name(state));
+            VpnError error = {VPN_EC_ERROR, "Forced reconnect"};
+            vpn->pending_error = error;
+            vpn->fsm.perform_transition(vpn_fsm::CE_CLIENT_DISCONNECTED, &error);
+        } else {
+            log_vpn(vpn, warn, "force_reconnect ignored in state {}", magic_enum::enum_name(state));
+        }
     });
 
     log_vpn(vpn, info, "Done");

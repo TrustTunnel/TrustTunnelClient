@@ -52,6 +52,8 @@ static constexpr const char *LOG_NAME = "VPNCORE";
 
 struct ConnectSeveralAttempts {
     size_t attempts_left = ag::VPN_DEFAULT_CONNECT_ATTEMPTS_NUM;
+    // Configured budget. `attempts_left` is what remains, so a later connect can reload this.
+    size_t attempts_num = ag::VPN_DEFAULT_CONNECT_ATTEMPTS_NUM;
 };
 
 struct ConnectFallIntoRecovery {};
