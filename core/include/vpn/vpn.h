@@ -159,6 +159,8 @@ typedef struct {
 typedef struct {
     /** QUIC protocol version. If 0, default version will be used */
     uint32_t quic_version;
+    /** Number of parallel HTTP/3 sessions. If 0, the same default as HTTP/2 is used. */
+    uint32_t connections_num;
 } VpnHttp3UpstreamConfig;
 
 typedef struct {
