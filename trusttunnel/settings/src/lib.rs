@@ -130,7 +130,9 @@ impl Endpoint {
 
     pub fn doc_skip_verification() -> &'static str {
         "Skip the endpoint certificate verification?\n\
-         That is, any certificate is accepted with this one set to true."
+         That is, any certificate is accepted with this one set to true.\n\
+         When the subscription URL host equals `hostname`, the policy also applies\n\
+         to the subscription fetch."
     }
 
     pub fn doc_certificate() -> &'static str {

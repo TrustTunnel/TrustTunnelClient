@@ -25,7 +25,12 @@ impl<'a> HttpRequest<'a> {
     ///
     /// Pins the certificate and forces DNS resolution to the first address of the endpoint
     /// if the certificate is set for the endpoint to allow secure request to a subscription URL
-    /// host with self-signed certificate and non-resolvable domain (the same logic as for tunnel connection)
+    /// host with self-signed certificate and non-resolvable domain (the same logic as for tunnel connection).
+    ///
+    /// When the subscription URL host matches the endpoint host, the endpoint's verification policy
+    /// is reused too, including `skip_verification`: the user already accepted an unauthenticated
+    /// tunnel to that host, and a self-signed endpoint without a pinned certificate has no other way
+    /// to serve its subscription. The policy is never applied to a foreign host.
     pub fn for_endpoint(url: &'a str, endpoint: &'a trusttunnel_settings::Endpoint) -> Self {
         let certificate = endpoint
             .certificate
