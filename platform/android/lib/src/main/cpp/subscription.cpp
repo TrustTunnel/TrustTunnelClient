@@ -2,6 +2,7 @@
 #include <string>
 
 #include "common/logger.h"
+#include "jni_utils.h"
 #include "trusttunnel_subscription.h"
 
 static ag::Logger g_logger{"SUBSCRIPTION"};
@@ -45,7 +46,10 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_adguard_trusttunnel_Subscription_f
     trusttunnel_subscription_string_free(json_raw);
     env->ReleaseStringUTFChars(endpoint_toml, toml_chars);
 
-    jstring jresult = env->NewStringUTF(result_raw);
+    // The result is TOML produced by Rust, i.e. standard UTF-8, while JNI
+    // expects modified UTF-8: go through the CESU-8 helper so non-BMP
+    // characters do not make `NewStringUTF` fail.
+    LocalRef<jstring> jresult = jni_safe_new_string_utf(env, result_raw);
     trusttunnel_subscription_string_free(result_raw);
-    return jresult;
+    return jresult.release();
 }
