@@ -8,11 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- Deeplink V2 with subscription URL support:
-    - Support `subscription_url` in the setup wizard, fetching the new configuration on toml/deeplink/subscription-only export
-    - Refresh the endpoint parameters from the stored subscription URL with `trusttunnel_client --refresh`
-    - Add `[endpoint.subscription]` to the config, holding the subscription URL and the time of the last successful fetch
-    - Expose the subscription fetch to the platform adapters
+- Subscription URL support: the `[endpoint.subscription]` config table, the `--subscription-url` setup wizard import, `trusttunnel_client --refresh`, the `SIGHUP` config reload, the subscription URL round-trip in deep-links, and the subscription fetch API in the platform adapters.
 
 ### Changed
 
