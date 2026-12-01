@@ -140,7 +140,7 @@ The configuration file uses TOML format. Below are all available settings.
 | `anti_dpi` | bool | `false` | Enable anti-DPI (Deep Packet Inspection) measures |
 | `name` | string | `null` | Human-readable server display name. Written on server creation; included in the deep-link when exporting with `--export-deeplink` |
 | `dns_upstreams` | array[string] | `[]` | DNS resolvers for queries routed through VPN. If empty, AdGuard DNS unfiltered is used |
-| `subscription.url` | string | `""` | HTTPS URL of the subscription document, optionally with embedded HTTP Basic Auth credentials (`https://user:pass@host/path`). Empty disables the subscription. Fresh endpoint parameters are pulled from it on `--refresh`. When the URL host matches `hostname`, the fetch reuses the endpoint's `certificate`, `addresses` and `skip_verification` policy |
+| `subscription.url` | string | `""` | HTTPS URL of the subscription document, optionally with embedded HTTP Basic Auth credentials (`https://user:pass@host/path`). Empty disables the subscription. Fresh endpoint parameters are pulled from it on `--refresh`. When the URL host matches `hostname` and the endpoint has a pinned `certificate` or `skip_verification = true`, the fetch reuses that verification policy and connects to the first of the endpoint's `addresses`; otherwise the URL host is resolved and verified normally |
 | `subscription.last_fetched_at` | string | `null` | Time of the last successful fetch (RFC 3339 UTC). Absent until the first successful refresh |
 
 ### TUN Listener Settings (`[listener.tun]`)
