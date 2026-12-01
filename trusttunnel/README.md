@@ -130,14 +130,14 @@ The configuration file uses TOML format. Below are all available settings.
 | `password` | string | *required* | Authorization password |
 | `client_random` | string | `""` | TLS client random prefix and mask (hex, format: `prefix[/mask]`) |
 | `client_random_auth_key` | string | `""` | TLS client random auth key (hex). When set, part of `client_random` is derived from this key, the SNI, and other random bytes via HKDF+AES. Takes priority over `client_random`; only one should be set. |
-| `skip_verification` | bool | `false` | Skip endpoint certificate verification (accepts any cert). When the subscription URL host matches `hostname`, the same policy also applies to the subscription fetch done by `--refresh` |
+| `skip_verification` | bool | `false` | Skip endpoint certificate verification (accepts any cert). When the subscription URL host matches `hostname`, the same policy also applies to the subscription fetch |
 | `certificate` | string | `null` | Endpoint certificate in PEM format (uses system store if empty) |
 | `upstream_protocol` | string | `"http2"` | Protocol: `http2` or `http3` |
 | `tls_profile` | string | `"chrome"` | TLS ClientHello fingerprint to mimic: `chrome`, `chrome_canary`, `safari`, `firefox`, `okhttp`, `openssl`, or `boringssl` (no mimicry). `default` is a deprecated alias of `boringssl`. Included in the deep-link when it differs from `chrome` |
 | `anti_dpi` | bool | `false` | Enable anti-DPI (Deep Packet Inspection) measures |
 | `name` | string | `null` | Human-readable server display name. Written on server creation; included in the deep-link when exporting with `--export-deeplink` |
 | `dns_upstreams` | array[string] | `[]` | DNS resolvers for queries routed through VPN. If empty, AdGuard DNS unfiltered is used |
-| `subscription.url` | string | `null` | HTTPS URL of the subscription document, optionally with embedded HTTP Basic Auth credentials (`https://user:pass@host/path`). Fresh endpoint parameters are pulled from it on `--refresh`. When the URL host matches `hostname`, the fetch reuses the endpoint's `certificate`, `addresses` and `skip_verification` policy |
+| `subscription.url` | string | `""` | HTTPS URL of the subscription document, optionally with embedded HTTP Basic Auth credentials (`https://user:pass@host/path`). Empty disables the subscription. Fresh endpoint parameters are pulled from it on `--refresh`. When the URL host matches `hostname`, the fetch reuses the endpoint's `certificate`, `addresses` and `skip_verification` policy |
 | `subscription.last_fetched_at` | string | `null` | Time of the last successful fetch (RFC 3339 UTC). Absent until the first successful refresh |
 
 ### TUN Listener Settings (`[listener.tun]`)
