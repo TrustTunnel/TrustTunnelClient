@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- Subscription URL support: the `[endpoint.subscription]` config table, the `--subscription-url` setup wizard import, `trusttunnel_client --refresh`, the `SIGHUP` config reload, the subscription URL round-trip in deep-links, and the subscription fetch API in the platform adapters.
+- Subscription URL support: the `[endpoint.subscription]` config table, subscription URL import in the setup wizard, `trusttunnel_client --refresh`, the `SIGHUP` config reload on Linux and macOS, the subscription URL round-trip in deep-links, and the subscription fetch API in the platform adapters.
 
 ### Changed
 
