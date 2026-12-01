@@ -25,6 +25,8 @@ pub fn replace_file_atomic(path: &str, content: &str) -> io::Result<()> {
         .and_then(|()| std::fs::rename(&temp, path));
     if result.is_err() {
         let _ = std::fs::remove_file(&temp);
+    } else {
+        sync_directory(dir);
     }
     result
 }
@@ -49,6 +51,18 @@ fn create_tempfile(dir: &Path, file_name: &str) -> io::Result<(PathBuf, File)> {
         "failed to allocate a temporary file name",
     ))
 }
+
+/// Flush the directory entry so the rename survives a crash. Best effort:
+/// opening a directory is not supported on every platform.
+#[cfg(unix)]
+fn sync_directory(dir: &Path) {
+    if let Ok(directory) = File::open(dir) {
+        let _ = directory.sync_all();
+    }
+}
+
+#[cfg(not(unix))]
+fn sync_directory(_dir: &Path) {}
 
 #[cfg(test)]
 mod tests {
