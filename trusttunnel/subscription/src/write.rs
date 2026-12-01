@@ -3,8 +3,8 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 /// Replace a file atomically: write a temporary sibling, copy the original
-/// permission mode onto it, flush it, then rename. The file must already
-/// exist — it is never created.
+/// permission mode onto it, then rename. The file must already exist — it
+/// is never created.
 pub fn replace_file_atomic(path: &str, content: &str) -> io::Result<()> {
     let path = Path::new(path);
     let metadata = std::fs::metadata(path)?;
@@ -23,12 +23,9 @@ pub fn replace_file_atomic(path: &str, content: &str) -> io::Result<()> {
     let result = file
         .write_all(content.as_bytes())
         .and_then(|()| std::fs::set_permissions(&temp, permissions))
-        .and_then(|()| file.sync_all())
         .and_then(|()| std::fs::rename(&temp, path));
     if result.is_err() {
         let _ = std::fs::remove_file(&temp);
-    } else {
-        sync_directory(dir);
     }
     result
 }
@@ -66,18 +63,6 @@ fn create_tempfile(
         "failed to allocate a temporary file name",
     ))
 }
-
-/// Flush the directory entry so the rename survives a crash. Best effort:
-/// opening a directory is not supported on every platform.
-#[cfg(unix)]
-fn sync_directory(dir: &Path) {
-    if let Ok(directory) = File::open(dir) {
-        let _ = directory.sync_all();
-    }
-}
-
-#[cfg(not(unix))]
-fn sync_directory(_dir: &Path) {}
 
 #[cfg(test)]
 mod tests {
