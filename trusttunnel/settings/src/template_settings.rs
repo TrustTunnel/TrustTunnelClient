@@ -2,11 +2,6 @@ use crate::settings::{Endpoint, Settings, SocksListener, TunListener};
 use once_cell::sync::Lazy;
 use std::iter::Iterator;
 
-#[cfg(target_family = "unix")]
-const OS_LINE_ENDING: &str = "\n";
-#[cfg(target_family = "windows")]
-const OS_LINE_ENDING: &str = "\r\n";
-
 pub trait ToTomlComment {
     fn to_toml_comment(&self) -> String;
 }
@@ -16,7 +11,7 @@ impl ToTomlComment for &str {
         self.lines()
             .map(|x| format!("# {x}"))
             .collect::<Vec<_>>()
-            .join(OS_LINE_ENDING)
+            .join("\n")
     }
 }
 
@@ -195,13 +190,13 @@ use_existing = {}
             .iter()
             .map(|x| format!("\"{x}\","))
             .collect::<Vec<_>>()
-            .join(OS_LINE_ENDING),
+            .join("\n"),
         TunListener::doc_excluded_routes().to_toml_comment(),
         TunListener::default_excluded_routes()
             .iter()
             .map(|x| format!("\"{x}\","))
             .collect::<Vec<_>>()
-            .join(OS_LINE_ENDING),
+            .join("\n"),
         TunListener::doc_mtu_size().to_toml_comment(),
         TunListener::default_mtu_size(),
         TunListener::doc_tcp_recv_buf_size().to_toml_comment(),
