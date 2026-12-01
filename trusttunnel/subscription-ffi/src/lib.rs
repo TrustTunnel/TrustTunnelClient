@@ -26,16 +26,20 @@ fn fail(error: *mut *mut SubscriptionFfiError, message: String) -> c_int {
     1
 }
 
-fn cstr_arg<'a>(ptr: *const c_char, name: &str) -> Result<&'a str, String> {
+/// Copy a borrowed C string into an owned `String`. Owning the value ties its
+/// lifetime to the returned handle instead of letting the caller pick one for
+/// a raw pointer; the copy is negligible next to the work these calls do.
+fn cstr_arg(ptr: *const c_char, name: &str) -> Result<String, String> {
     if ptr.is_null() {
         return Err(format!("{name} is null"));
     }
     unsafe { CStr::from_ptr(ptr) }
         .to_str()
+        .map(str::to_owned)
         .map_err(|_| format!("{name} is not valid UTF-8"))
 }
 
-fn cstr_opt<'a>(ptr: *const c_char, name: &str) -> Result<Option<&'a str>, String> {
+fn cstr_opt(ptr: *const c_char, name: &str) -> Result<Option<String>, String> {
     if ptr.is_null() {
         return Ok(None);
     }
@@ -102,9 +106,9 @@ pub unsafe extern "C" fn trusttunnel_subscription_fetch(
         let certificate_host = cstr_opt(certificate_host, "certificate host")?;
         let certificate_pem = cstr_opt(certificate_pem, "certificate")?;
         trusttunnel_subscription::fetch_subscription_json(
-            url,
-            certificate_host,
-            certificate_pem,
+            &url,
+            certificate_host.as_deref(),
+            certificate_pem.as_deref(),
             skip_verification != 0,
             &trusttunnel_subscription::UreqTransport,
         )
@@ -141,7 +145,7 @@ pub unsafe extern "C" fn trusttunnel_subscription_fetch_for_endpoint(
     let result = (|| -> Result<String, String> {
         let endpoint_toml = cstr_arg(endpoint_toml, "endpoint toml")?;
         trusttunnel_subscription::fetch_for_endpoint(
-            endpoint_toml,
+            &endpoint_toml,
             &trusttunnel_subscription::UreqTransport,
         )
         .map_err(|e| e.to_string())
@@ -176,7 +180,7 @@ pub unsafe extern "C" fn trusttunnel_subscription_apply_endpoint(
     let result = (|| -> Result<String, String> {
         let endpoint_toml = cstr_arg(endpoint_toml, "endpoint toml")?;
         let subscription_json = cstr_arg(subscription_json, "subscription json")?;
-        trusttunnel_subscription::apply_endpoint(endpoint_toml, subscription_json)
+        trusttunnel_subscription::apply_endpoint(&endpoint_toml, &subscription_json)
             .map_err(|e| e.to_string())
     })();
     outcome_string(result, out_endpoint, error)
@@ -205,7 +209,7 @@ pub unsafe extern "C" fn trusttunnel_subscription_extract_endpoint(
     }
     let result = (|| -> Result<String, String> {
         let config_text = cstr_arg(config_text, "config text")?;
-        trusttunnel_subscription::extract_endpoint(config_text).map_err(|e| e.to_string())
+        trusttunnel_subscription::extract_endpoint(&config_text).map_err(|e| e.to_string())
     })();
     outcome_string(result, out_endpoint, error)
 }
@@ -236,7 +240,7 @@ pub unsafe extern "C" fn trusttunnel_subscription_replace_endpoint(
     let result = (|| -> Result<String, String> {
         let config_text = cstr_arg(config_text, "config text")?;
         let endpoint_toml = cstr_arg(endpoint_toml, "endpoint toml")?;
-        trusttunnel_subscription::replace_endpoint(config_text, endpoint_toml)
+        trusttunnel_subscription::replace_endpoint(&config_text, &endpoint_toml)
             .map_err(|e| e.to_string())
     })();
     outcome_string(result, out_config, error)
@@ -261,7 +265,7 @@ pub unsafe extern "C" fn trusttunnel_subscription_replace_file_atomic(
     let result = (|| -> Result<(), String> {
         let path = cstr_arg(path, "path")?;
         let content = cstr_arg(content, "content")?;
-        trusttunnel_subscription::replace_file_atomic(path, content).map_err(|e| e.to_string())
+        trusttunnel_subscription::replace_file_atomic(&path, &content).map_err(|e| e.to_string())
     })();
     outcome_unit(result, error)
 }
