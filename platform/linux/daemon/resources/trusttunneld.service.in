@@ -1,0 +1,23 @@
+[Unit]
+Description=TrustTunnel VPN Daemon
+After=network.target dbus.service
+
+[Service]
+Type=dbus
+BusName=com.adguard.TrustTunnel
+ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/trusttunneld --system
+Restart=on-failure
+RestartSec=3s
+# The worker may be inside a blocking connect when the daemon stops; give it room to roll back
+TimeoutStopSec=150
+
+# The daemon creates and configures the TUN device and updates the system DNS via resolvectl
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target
