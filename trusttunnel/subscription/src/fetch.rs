@@ -90,7 +90,6 @@ pub enum HttpError {
     BadRedirect,
     HttpStatus(u16),
     BodyTooLarge,
-    Tls,
     BadPinnedCertificate,
     Transport(String),
 }
@@ -110,7 +109,6 @@ impl std::fmt::Display for HttpError {
             HttpError::HttpStatus(404) => write!(f, "document not found on the server (404)"),
             HttpError::HttpStatus(code) => write!(f, "server answered HTTP status {code}"),
             HttpError::BodyTooLarge => write!(f, "response exceeded 1 MiB"),
-            HttpError::Tls => write!(f, "server certificate verification failed"),
             HttpError::BadPinnedCertificate => {
                 write!(f, "the pinned certificate could not be parsed")
             }
@@ -409,16 +407,14 @@ impl UreqTransport {
             Ok(response) => Ok(response),
             Err(ureq::Error::Status(code, _)) => Err(status_error(code)),
             Err(ureq::Error::Transport(transport)) => {
-                let message = transport.to_string();
-                if message.contains("certificate") || message.contains("tls") {
-                    return Err(HttpError::Tls);
-                }
-                // ureq's raw message can embed the host or address.
-                Err(HttpError::Transport(match transport.kind() {
-                    ureq::ErrorKind::Dns => "DNS resolution failed".to_string(),
-                    ureq::ErrorKind::ConnectionFailed => "connection failed".to_string(),
-                    _ => "transport error".to_string(),
-                }))
+                // The URL and ureq's message can carry the host or the address;
+                // the kind and the underlying cause cannot.
+                Err(HttpError::Transport(
+                    match std::error::Error::source(&transport) {
+                        Some(cause) => format!("{}: {cause}", transport.kind()),
+                        None => transport.kind().to_string(),
+                    },
+                ))
             }
         }
     }
@@ -473,6 +469,30 @@ impl rustls::client::ServerCertVerifier for NoVerification {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transport_error_names_the_cause_without_the_url() {
+        // A just-released local port refuses the connection without any network.
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let url = format!("https://127.0.0.1:{port}/secret-token");
+        let request = HttpRequest {
+            url: &url,
+            pinned_certificate_pem: None,
+            skip_verification: false,
+            connect_address: None,
+        };
+        let message = UreqTransport.get(&request).unwrap_err().to_string();
+        assert!(
+            message.contains("Connection Failed: "),
+            "unexpected: {message}"
+        );
+        assert!(!message.contains("secret-token"), "unexpected: {message}");
+        assert!(!message.contains("127.0.0.1"), "unexpected: {message}");
+    }
 
     #[test]
     fn rejects_non_https_scheme() {
