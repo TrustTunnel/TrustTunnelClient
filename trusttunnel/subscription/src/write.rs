@@ -3,8 +3,8 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 /// Replace a file atomically: write a temporary sibling, copy the original
-/// permission mode onto it, then rename. The file must already exist — it
-/// is never created.
+/// permission mode onto it, flush it, then rename. The file must already
+/// exist — it is never created.
 pub fn replace_file_atomic(path: &str, content: &str) -> io::Result<()> {
     let path = Path::new(path);
     let metadata = std::fs::metadata(path)?;
@@ -23,6 +23,7 @@ pub fn replace_file_atomic(path: &str, content: &str) -> io::Result<()> {
     let result = file
         .write_all(content.as_bytes())
         .and_then(|()| std::fs::set_permissions(&temp, permissions))
+        .and_then(|()| file.sync_all())
         .and_then(|()| std::fs::rename(&temp, path));
     if result.is_err() {
         let _ = std::fs::remove_file(&temp);
