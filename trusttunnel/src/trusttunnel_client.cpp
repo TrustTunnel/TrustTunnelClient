@@ -55,7 +55,6 @@ static std::mutex g_waiter_mutex;
 static std::optional<TrustTunnelConfig> g_reloaded_config;
 // Serializes client calls from the main, network monitor and sleep notifier threads
 static std::mutex g_client_mutex;
-static std::weak_ptr<TrustTunnelClient> g_client;
 
 static std::function<void(SocketProtectEvent *)> get_protect_socket_callback(const TrustTunnelConfig &config);
 static std::function<void(VpnVerifyCertificateEvent *)> get_verify_certificate_callback();
@@ -120,17 +119,17 @@ static void sighandler(int sig) {
     signal(SIGINT, SIG_DFL);
     signal(SIGTERM, SIG_DFL);
 
-    if (auto client = g_client.lock()) {
+    // The handler must not depend on the client being alive: it is torn down
+    // and rebuilt between sessions, and a signal that lands in that window is
+    // still a valid reload/stop request. Recording it is enough; the main
+    // thread performs the restart or shutdown.
 #ifndef _WIN32
-        if (sig == SIGHUP) {
-            reload_client_config();
-            return;
-        }
-#endif
-        stop_trusttunnel_client();
-    } else {
-        exit(1);
+    if (sig == SIGHUP) {
+        reload_client_config();
+        return;
     }
+#endif
+    stop_trusttunnel_client();
 }
 
 static void setup_sighandler() {
@@ -170,8 +169,6 @@ int main(int argc, char **argv) {
         }
         return trusttunnel_client_run_setup_wizard(setup_args.data(), setup_args.size());
     }
-
-    setup_sighandler();
 
     cxxopts::Options args("trusttunnel_client", "TrustTunnel console client");
     // clang-format off
@@ -297,7 +294,6 @@ static int run_session(TrustTunnelConfig config) {
     }
 
     auto client = std::make_shared<TrustTunnelClient>(std::move(config), std::move(callbacks));
-    g_client = client;
     AutoNetworkMonitor network_monitor(
             [client = client.get()](VpnNetworkState state) {
                 std::lock_guard lock(g_client_mutex);
@@ -371,6 +367,10 @@ int run_client(const cxxopts::ParseResult &cli_args) {
     g_config_path = config_path;
     g_cli_args = &cli_args;
 #endif
+    // Only the long-running client handles stop and reload requests: one-shot commands keep
+    // the default signal behaviour. Starting the signal thread after the reload inputs are set
+    // makes them visible to it without locking.
+    setup_sighandler();
 
     std::optional config = load_config(config_path, cli_args);
     if (!config) {
