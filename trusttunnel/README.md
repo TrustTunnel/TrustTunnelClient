@@ -86,6 +86,9 @@ Options:
     --settings trusttunnel_client.toml
 ```
 
+If the endpoint config contains a `subscription_url` key, the wizard imports it
+into the `[endpoint.subscription]` table of the generated settings.
+
 **Non-interactive with manual parameters**:
 
 ```shell
@@ -262,17 +265,20 @@ endpoint parameters and update the file in-place (does not start the VPN):
 ./trusttunnel_client --refresh --config <path/to/configuration/file.toml>
 ```
 
-A running client reloads its configuration on `SIGHUP`, so after a successful
-refresh you can signal the process to reconnect with the updated parameters:
+On Linux and macOS, a running client reloads its configuration on `SIGHUP`, so
+after a successful refresh you can signal the process to reconnect with the
+updated parameters:
 
 ```shell
 kill -HUP <pid>
 ```
 
+On Windows, restart the client to apply the refreshed configuration.
+
 ### Automating Configuration Updates
 
-To keep the configuration current automatically, schedule a refresh and signal
-the running client afterwards. Example cron entry:
+To keep the configuration current automatically on Linux and macOS, schedule a
+refresh and signal the running client afterwards. Example cron entry:
 
 ```shell
 /opt/trusttunnel_client/trusttunnel_client --refresh --config /opt/trusttunnel_client/trusttunnel_client.toml && kill -HUP $(pidof trusttunnel_client)
