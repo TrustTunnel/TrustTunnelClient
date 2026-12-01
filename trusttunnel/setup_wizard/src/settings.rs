@@ -511,12 +511,14 @@ fn candidate_from_endpoint_config(config: &EndpointConfig) -> Endpoint {
         custom_sni: config.custom_sni.clone(),
         dns_upstreams: config.dns_upstreams.clone(),
         name: empty_to_none(config.name.clone()),
-        subscription: config.subscription_url.clone().map(|url| {
-            trusttunnel_settings::EndpointSubscription {
+        subscription: config
+            .subscription_url
+            .clone()
+            .and_then(empty_to_none)
+            .map(|url| trusttunnel_settings::EndpointSubscription {
                 url,
                 last_fetched_at: None,
-            }
-        }),
+            }),
     }
 }
 

@@ -1,10 +1,10 @@
 use crate::settings::{Listener, Settings, SocksListener, TunListener};
 use crate::template_settings;
 use crate::template_settings::ToTomlComment;
-use crate::Endpoint;
+use crate::{Endpoint, EndpointSubscription};
 use std::fmt;
 use std::fs;
-use toml_edit::{value, Array, Document, Item, Table};
+use toml_edit::{value, Array, Document, Entry, Item, Table};
 
 /// Failure to compose a settings document.
 #[derive(Debug)]
@@ -113,26 +113,50 @@ fn fill_endpoint_table(mut doc: Document, endpoint: &Endpoint) -> Result<Documen
     table["custom_sni"] = value(&endpoint.custom_sni);
     table["dns_upstreams"] = value(Array::from_iter(endpoint.dns_upstreams.iter()));
     table["name"] = value(endpoint.name.as_deref().unwrap_or_default());
-    if let Some(subscription) = &endpoint.subscription {
-        // Update the table in place, preserving its comments and unknown keys.
-        // The value is a table: a non-table `subscription` fails the Endpoint
-        // deserialization before the composer runs.
-        let subscription_table = table
-            .entry("subscription")
-            .or_insert(Item::Table(Table::new()))
-            .as_table_mut()
-            .unwrap();
-        subscription_table["url"] = value(&subscription.url);
-        if let Some(fetched_at) = &subscription.last_fetched_at {
-            subscription_table["last_fetched_at"] = value(fetched_at);
-        } else {
-            subscription_table.remove("last_fetched_at");
-        }
-    } else {
-        table.remove("subscription");
-    }
+    fill_subscription_table(table, endpoint.subscription.as_ref())?;
 
     Ok(doc)
+}
+
+/// Update the subscription settings in place, preserving their comments and
+/// unknown keys. Both the `[endpoint.subscription]` table and the inline
+/// `subscription = { ... }` spelling are accepted. Without a subscription, a
+/// present table is kept together with its description and gets an empty
+/// `url`, which disables it.
+fn fill_subscription_table(
+    endpoint_table: &mut Table,
+    subscription: Option<&EndpointSubscription>,
+) -> Result<(), ComposeError> {
+    let item = match endpoint_table.entry("subscription") {
+        Entry::Occupied(entry) => entry.into_mut(),
+        Entry::Vacant(_) if subscription.is_none() => return Ok(()),
+        Entry::Vacant(entry) => entry.insert(Item::Table(documented_subscription_table())),
+    };
+    let table = item
+        .as_table_like_mut()
+        .ok_or(ComposeError::MissingTable("endpoint.subscription"))?;
+    let url = subscription.map_or("", |subscription| subscription.url.as_str());
+    *table.entry("url").or_insert(Item::None) = value(url);
+    match subscription.and_then(|subscription| subscription.last_fetched_at.as_deref()) {
+        Some(fetched_at) => {
+            *table.entry("last_fetched_at").or_insert(Item::None) = value(fetched_at)
+        }
+        None => {
+            table.remove("last_fetched_at");
+        }
+    }
+    Ok(())
+}
+
+/// Create an empty subscription table with the description the template
+/// gives it.
+fn documented_subscription_table() -> Table {
+    let mut table = Table::new();
+    table.decor_mut().set_prefix(format!(
+        "\n{}\n",
+        Endpoint::doc_subscription().to_toml_comment()
+    ));
+    table
 }
 
 fn fill_listener_table(mut doc: Document, settings: &Settings) -> Result<Document, ComposeError> {
@@ -311,8 +335,14 @@ mod tests {
         });
         let doc = compose_document(None, &settings).unwrap();
         let text = doc.to_string();
-        assert!(text.contains("[endpoint.subscription]"));
-        assert!(text.contains("url = \"https://u:p@vpn.example.com/subscription\""));
+        let description = Endpoint::doc_subscription().to_toml_comment();
+        assert_eq!(text.matches(&description).count(), 1, "unexpected: {text}");
+        assert!(
+            text.contains(&format!(
+                "{description}\n[endpoint.subscription]\nurl = \"https://u:p@vpn.example.com/subscription\""
+            )),
+            "unexpected: {text}"
+        );
         assert!(text.contains("last_fetched_at = \"2026-07-28T12:00:00Z\""));
     }
 
@@ -352,14 +382,49 @@ address = "127.0.0.1:1080"
     }
 
     #[test]
-    fn compose_omits_subscription_table_when_absent() {
-        let settings = Settings::default();
-        let doc = compose_document(None, &settings).unwrap();
-        let endpoint = doc
-            .get("endpoint")
-            .and_then(Item::as_table)
-            .expect("endpoint table missing");
-        assert!(endpoint.get("subscription").is_none());
+    fn compose_documents_an_unused_subscription_with_an_empty_url() {
+        let doc = compose_document(None, &Settings::default()).unwrap();
+        let text = doc.to_string();
+        let description = Endpoint::doc_subscription().to_toml_comment();
+        assert_eq!(text.matches(&description).count(), 1, "unexpected: {text}");
+        assert!(
+            text.contains(&format!(
+                "{description}\n[endpoint.subscription]\nurl = \"\""
+            )),
+            "unexpected: {text}"
+        );
+    }
+
+    #[test]
+    fn subscription_table_is_documented_once_when_added_and_disabled() {
+        let doc: Document =
+            "[endpoint]\nname = \"\"\n\n[listener.socks]\naddress = \"127.0.0.1:1080\"\n"
+                .parse()
+                .unwrap();
+        let description = Endpoint::doc_subscription().to_toml_comment();
+        let mut settings = Settings::default();
+        settings.endpoint.subscription = Some(EndpointSubscription {
+            url: "https://u:p@vpn.example.com/subscription".to_string(),
+            last_fetched_at: Some("2026-07-28T12:00:00Z".to_string()),
+        });
+        let added = apply_to_document(doc, &settings).unwrap();
+        let text = added.to_string();
+        assert_eq!(text.matches(&description).count(), 1, "unexpected: {text}");
+        assert!(
+            text.contains(&format!("{description}\n[endpoint.subscription]\n")),
+            "unexpected: {text}"
+        );
+
+        settings.endpoint.subscription = None;
+        let text = apply_to_document(added, &settings).unwrap().to_string();
+        assert_eq!(text.matches(&description).count(), 1, "unexpected: {text}");
+        assert!(
+            text.contains(&format!(
+                "{description}\n[endpoint.subscription]\nurl = \"\"\n"
+            )),
+            "unexpected: {text}"
+        );
+        assert!(!text.contains("last_fetched_at"), "unexpected: {text}");
     }
 
     #[test]

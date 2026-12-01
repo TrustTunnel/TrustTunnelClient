@@ -142,6 +142,34 @@ url = "https://u:p@old.example.com/subscription"
     }
 
     #[test]
+    fn apply_updates_an_inline_subscription_table_in_place() {
+        // A valid TOML spelling of the same settings that deserializes into
+        // `Endpoint`; the composer must neither panic on it nor rewrite it.
+        let endpoint = ENDPOINT.replace(
+            "[endpoint.subscription]\nurl = \"https://u:p@old.example.com/subscription\"\n",
+            "# inline subscription\nsubscription = { url = \"https://u:p@old.example.com/subscription\" }\n",
+        );
+        let outcome = apply_endpoint_at(&endpoint, &body(), &fixed_now).unwrap();
+        let doc: toml_edit::Document = outcome.parse().unwrap();
+        assert_eq!(
+            doc["endpoint"]["hostname"].as_str(),
+            Some("new.example.com")
+        );
+        assert_eq!(
+            doc["endpoint"]["subscription"]["last_fetched_at"].as_str(),
+            Some("2026-07-28T12:00:00Z")
+        );
+        assert!(
+            outcome.contains("subscription = {"),
+            "unexpected: {outcome}"
+        );
+        assert!(
+            outcome.contains("# inline subscription"),
+            "unexpected: {outcome}"
+        );
+    }
+
+    #[test]
     fn missing_subscription_table_is_a_distinct_error() {
         let endpoint = ENDPOINT.replace(
             "[endpoint.subscription]\nurl = \"https://u:p@old.example.com/subscription\"\n",

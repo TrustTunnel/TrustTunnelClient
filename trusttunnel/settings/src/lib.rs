@@ -36,8 +36,24 @@ pub struct Endpoint {
     pub dns_upstreams: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_subscription",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub subscription: Option<EndpointSubscription>,
+}
+
+/// Read a subscription with an empty `url` as no subscription: the settings
+/// template writes the table that way to document the setting while unused.
+fn deserialize_subscription<'de, D>(
+    deserializer: D,
+) -> Result<Option<EndpointSubscription>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let subscription = Option::<EndpointSubscription>::deserialize(deserializer)?;
+    Ok(subscription.filter(|subscription| !subscription.url.is_empty()))
 }
 
 /// Subscription settings for keeping the endpoint parameters up to date.
@@ -171,6 +187,14 @@ impl Endpoint {
            * https://dns.adguard.com/dns-query -- DNS-over-HTTPS\n\
            * sdns://... -- DNS stamp (see https://dnscrypt.info/stamps-specifications)\n\
            * quic://dns.adguard.com:8853 -- DNS-over-QUIC"
+    }
+
+    pub fn doc_subscription() -> &'static str {
+        "Subscription settings.\n\
+         `url` is an HTTPS subscription document URL, optionally with embedded credentials;\n\
+         leave it empty to disable the subscription.\n\
+         Run `trusttunnel_client --refresh` to pull the endpoint parameters from it;\n\
+         on Linux and macOS, a running client reloads the configuration on SIGHUP."
     }
 }
 
@@ -354,6 +378,16 @@ mod tests {
         assert!(ep.anti_dpi);
         assert!(ep.dns_upstreams.is_empty());
         assert_eq!(ep.name, None);
+    }
+
+    #[test]
+    fn empty_subscription_url_reads_as_no_subscription() {
+        let wrapper: EndpointWrapper = toml::from_str(
+            "[endpoint]\nhostname = \"h\"\naddresses = []\nusername = \"u\"\npassword = \"p\"\n\n\
+             [endpoint.subscription]\nurl = \"\"\n",
+        )
+        .unwrap();
+        assert_eq!(wrapper.endpoint.subscription, None);
     }
 
     #[test]

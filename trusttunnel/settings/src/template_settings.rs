@@ -111,9 +111,12 @@ tls_profile = "{}"
 anti_dpi = false
 {}
 name = ""
-
 {}
 dns_upstreams = []
+
+{}
+[endpoint.subscription]
+url = ""
 "#,
         Endpoint::doc().to_toml_comment(),
         Endpoint::doc_hostname().to_toml_comment(),
@@ -134,6 +137,7 @@ dns_upstreams = []
         Endpoint::doc_anti_dpi().to_toml_comment(),
         Endpoint::doc_name().to_toml_comment(),
         Endpoint::doc_dns_upstreams().to_toml_comment(),
+        Endpoint::doc_subscription().to_toml_comment(),
     )
 });
 
