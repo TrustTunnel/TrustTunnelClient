@@ -18,6 +18,7 @@
 
 #include <cassert>
 #include <cstring>
+#include <utility>
 
 #ifdef OPENSSL_IS_BORINGSSL
 // BoringSSL declares OPENSSL_free in <openssl/mem.h>; OpenSSL has it in
@@ -432,7 +433,25 @@ static int hshake_parse(TlsReader *reader, U8View data) {
     std::memcpy(&x, (void *) h->len, TLS_LENGTH_24_SIZE);
     uint32_t n = ntoh_24(x);
     if (n > data.size() - 1) {
-        return 0;
+        // The handshake message spans several TLS records. The record payloads
+        // are not contiguous in memory, so copy them into the reader's own
+        // buffer before parsing the handshake.
+        std::vector<uint8_t> assembled(data.data(), data.data() + data.size());
+        while (assembled.size() < sizeof(Hshake) + n) {
+            int r = rec_parse(reader, reader->in);
+            if (r == 0) {
+                return 0; // wait for the next record
+            } else if (r < 0 || r != CT_HANDSHAKE) {
+                return -1;
+            }
+            assembled.insert(assembled.end(), reader->rec.data(), reader->rec.data() + reader->rec.size());
+        }
+
+        reader->hshake_data = std::move(assembled);
+        reader->rec = {reader->hshake_data.data(), reader->hshake_data.size()};
+        reader->rec.remove_prefix(sizeof(Hshake) + n);
+        reader->buf = {reader->hshake_data.data() + sizeof(Hshake), size_t(n)};
+        return reader->hshake_data[0];
     }
 
     reader->rec.remove_prefix(sizeof(Hshake) + n);
@@ -669,8 +688,14 @@ TlsParseResult tls_parse(TlsReader *reader) {
                 return TLS_RDONE;
             }
             r = hshake_parse(reader, reader->rec);
-            if (r <= 0) {
+            if (r < 0) {
                 return TLS_RERR;
+            } else if (r == 0) {
+                // The handshake message is not complete yet. Restart parsing
+                // from the beginning of the input when more bytes arrive.
+                reader->rec = {};
+                reader->state = I_REC;
+                return TLS_RMORE;
             }
 
             switch (r) {
