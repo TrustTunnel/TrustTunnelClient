@@ -58,7 +58,8 @@ typedef struct {
 
 typedef struct {
     const SocketAddress *peer; // should be null if `tcp_socket_acquire_fd` was called before
-    SSL *ssl;                  // SSL context in case of the traffic needs to be encrypted
+    SSL *ssl;                  // SSL context in case of the traffic needs to be encrypted.
+                               // The socket takes ownership only if `tcp_socket_connect` succeeds.
     bool anti_dpi;             // Enable anti-DPI protection
     bool pause_tls;            // Pause the TLS handshake and raise `TCP_SOCKET_EVENT_CONNECTED` after receiving the
                     // first bytes from server. Continue the handshake by calling `tcp_socket_connect_continue`.
@@ -91,6 +92,8 @@ void tcp_socket_set_rst(TcpSocket *socket, bool rst);
  * proceeding with the handshake. The handshake can then be resumed by calling `tcp_socket_connect_continue`.
  * A `TCP_SOCKET_EVENT_CONNECTED` will be raised again on successful handshake completion. This way, a half-open
  * connection can be handed off from the locations pinger to the upstream to save some network round trips.
+ *
+ * On success, the socket takes ownership of `param->ssl`. On failure, the caller keeps it and must free it.
  *
  * @param socket socket
  * @param param see `tcp_socket_connect_param_t`
