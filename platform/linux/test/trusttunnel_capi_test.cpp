@@ -73,6 +73,12 @@ private:
     }
 };
 
+/// Observers for the asynchronous restart test. Namespace-scope on purpose: they are constructed
+/// before `main()` and therefore destroyed after the function-local `TrusttunnelManager` singleton,
+/// which may still deliver final callbacks during its own destruction.
+Observer g_async_restart_first;
+Observer g_async_restart_second;
+
 /// Wait until the library reports `state`, or fail after `timeout`.
 void expect_state(const Observer &observer, int state) {
     auto deadline = std::chrono::steady_clock::now() + STATE_TIMEOUT;
@@ -111,23 +117,21 @@ TEST(TrusttunnelCapiTest, AsyncStartNullConfigThenStopIsNoop) {
 }
 
 TEST(TrusttunnelCapiTest, AsyncRestartAfterDisconnected) {
-    // Heap-allocated on purpose: the manager keeps the session (and may deliver the final callbacks)
-    // after the test body has returned and the local observers would already be destroyed.
-    auto first = new Observer();
-    auto second = new Observer();
-
     // Requests are serialized on the manager's event loop, so they run in submission order:
     // start -> DISCONNECTED -> stop -> start again.
-    trusttunnel_start(std::string(FAILING_CONFIG).c_str(), false, first->state_callback(), first);
-    expect_state(*first, static_cast<int>(ag::VPN_SS_DISCONNECTED));
+    Observer &first = g_async_restart_first;
+    Observer &second = g_async_restart_second;
+
+    trusttunnel_start(std::string(FAILING_CONFIG).c_str(), false, first.state_callback(), &first);
+    expect_state(first, static_cast<int>(ag::VPN_SS_DISCONNECTED));
 
     // After a self-initiated disconnect the session must be released before a new one can start.
     trusttunnel_stop();
 
-    trusttunnel_start(std::string(FAILING_CONFIG).c_str(), false, second->state_callback(), second);
+    trusttunnel_start(std::string(FAILING_CONFIG).c_str(), false, second.state_callback(), &second);
     // Reaching DISCONNECTED through the *second* observer proves that the first session was torn down
     // and a new one was started: a stale "VPN has been already started" would leave it silent.
-    expect_state(*second, static_cast<int>(ag::VPN_SS_DISCONNECTED));
+    expect_state(second, static_cast<int>(ag::VPN_SS_DISCONNECTED));
 
     trusttunnel_stop();
 }

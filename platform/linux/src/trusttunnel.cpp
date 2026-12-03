@@ -76,6 +76,14 @@ namespace {
 /// the next session start.
 class EasyEventLoop {
 public:
+    EasyEventLoop() = default;
+    ~EasyEventLoop() {
+        stop();
+    }
+
+    EasyEventLoop(const EasyEventLoop &) = delete;
+    EasyEventLoop &operator=(const EasyEventLoop &) = delete;
+
     bool start() {
         if (!m_ev_loop) {
             m_ev_loop.reset(ag::vpn_event_loop_create());
@@ -87,8 +95,10 @@ public:
 
         infolog(g_logger, "Starting event loop...");
 
-        m_executor_thread = std::thread([this]() {
-            int ret = ag::vpn_event_loop_run(m_ev_loop.get());
+        // Capture the raw loop pointer by value, not `this`, so the thread never touches owner state
+        ag::VpnEventLoop *ev_loop = m_ev_loop.get();
+        m_executor_thread = std::thread([ev_loop]() {
+            int ret = ag::vpn_event_loop_run(ev_loop);
             if (ret != 0) {
                 errlog(g_logger, "Event loop run returned {}", ret);
             }
@@ -114,7 +124,10 @@ public:
     }
 
     void stop() {
-        ag::vpn_event_loop_stop(m_ev_loop.get());
+        // `m_ev_loop` may be null if creating the loop failed, and the destructor calls this
+        if (m_ev_loop) {
+            ag::vpn_event_loop_stop(m_ev_loop.get());
+        }
         if (m_executor_thread.joinable()) {
             m_executor_thread.join();
         }
@@ -139,18 +152,16 @@ public:
             return;
         }
         if (!m_loop) {
-            EasyEventLoop loop;
-            if (!loop.start()) {
+            auto loop = std::make_unique<EasyEventLoop>();
+            if (!loop->start()) {
                 errlog(g_logger, "Can't start VPN because of event loop error");
                 return;
             }
             m_loop = std::move(loop);
         }
-        // The mutex is held across `submit()` but not across the queued task: `submit()` only queues,
-        // while the task itself takes the mutex. This way the destructor cannot move `m_loop` out from
-        // under an in-flight request.
+        // `submit()` only queues; the task runs on the loop thread, which serializes it against
+        // other tasks and against the destructor (the loop is stopped before `m_vpn` is touched).
         m_loop->submit([this, config, fall_into_recovery, callback, arg]() {
-            std::lock_guard<std::mutex> task_lock(m_guard);
             if (m_vpn) {
                 warnlog(g_logger, "VPN has been already started");
                 return;
@@ -170,7 +181,6 @@ public:
             return;
         }
         m_loop->submit([this]() {
-            std::lock_guard<std::mutex> task_lock(m_guard);
             if (!m_vpn) {
                 warnlog(g_logger, "VPN is not running");
                 return;
@@ -181,15 +191,15 @@ public:
     }
 
     ~TrusttunnelManager() {
-        std::optional<EasyEventLoop> loop;
+        std::unique_ptr<EasyEventLoop> loop;
         {
             std::lock_guard<std::mutex> lock(m_guard);
             m_shutting_down = true;
             loop = std::move(m_loop);
         }
-        // Join outside the mutex: the executor thread may be running a task that needs it. Stopping the
-        // loop first guarantees every submitted task has finished, so no task can create a new session
-        // after the one below is torn down.
+        // Stop the loop without holding `m_guard`: joining the executor thread may wait for a task
+        // that needs the mutex. Stopping first guarantees every submitted task has finished, so no
+        // task can create a new session after the one below is torn down.
         if (loop) {
             loop->stop();
         }
@@ -206,7 +216,7 @@ private:
     std::mutex m_guard;
     bool m_shutting_down = false;
     trusttunnel_t *m_vpn = nullptr;
-    std::optional<EasyEventLoop> m_loop;
+    std::unique_ptr<EasyEventLoop> m_loop;
 };
 
 } // namespace
@@ -258,8 +268,11 @@ void trusttunnel_stop_ex(trusttunnel_t *vpn) {
 void trusttunnel_start(const char *toml_config, bool fall_into_recovery, on_state_changed_t state_changed_cb,
         void *state_changed_cb_arg) {
     try {
+        if (toml_config == nullptr) {
+            return;
+        }
         TrusttunnelManager::instance().start_async(
-                toml_config != nullptr ? toml_config : "", fall_into_recovery, state_changed_cb, state_changed_cb_arg);
+                toml_config, fall_into_recovery, state_changed_cb, state_changed_cb_arg);
     } catch (const std::exception &e) {
         errlog(g_logger, "Exception in trusttunnel_start: {}", e.what());
     } catch (...) {

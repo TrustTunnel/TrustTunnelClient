@@ -58,5 +58,5 @@ The package installs `libtrusttunnel.a`, `include/trusttunnel/trusttunnel.h`, an
 directory (`lib/cmake/...`, or `lib64/cmake/...` on distributions that default to `lib64`).
 
 The library is static because its Conan dependencies are built without `-fPIC`; link it into
-your executable or shared object and provide those transitive dependencies (Thread, libevent,
+your executable and provide those transitive dependencies (Thread, libevent,
 nghttp2, dns-libs, OpenSSL, and so on).

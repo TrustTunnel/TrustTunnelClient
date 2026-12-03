@@ -5,6 +5,7 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <cstring>
 #include <exception>
 #include <utility>
 #include <variant>
@@ -29,6 +30,8 @@ void VpnController::protect_socket(SocketProtectEvent *event) {
         // socket would route through it and loop back into the tunnel.
         if (vpn_network_manager_get_tunnel_active()) {
             event->result = -1;
+        } else {
+            event->result = 0;
         }
         return;
     }
@@ -38,11 +41,13 @@ void VpnController::protect_socket(SocketProtectEvent *event) {
         event->result = -1;
         return;
     }
-    std::string name{if_name};
-    if (setsockopt(event->fd, SOL_SOCKET, SO_BINDTODEVICE, name.data(), static_cast<socklen_t>(name.size())) != 0) {
-        errlog(g_logger, "Failed to bind socket to {}: {}", name, sys::strerror(errno));
+    if (setsockopt(event->fd, SOL_SOCKET, SO_BINDTODEVICE, if_name, static_cast<socklen_t>(std::strlen(if_name)))
+            != 0) {
+        errlog(g_logger, "Failed to bind socket to {}: {}", if_name, sys::strerror(errno));
         event->result = -1;
+        return;
     }
+    event->result = 0;
 }
 
 void VpnController::verify_certificate(VpnVerifyCertificateEvent *event) {
@@ -134,8 +139,9 @@ void VpnController::stop() {
             // Must happen before the client is destroyed: the destructor does not stop the VPN
             m_client->disconnect();
         }
-        m_client.reset();
+        // Release the monitor first, then the client, mirroring the teardown order in start()
         m_monitor.reset();
+        m_client.reset();
     } catch (const std::exception &e) {
         errlog(g_logger, "Exception while stopping the VPN session: {}", e.what());
     } catch (...) {
