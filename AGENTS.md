@@ -11,7 +11,8 @@ See [README.md](README.md) for full product details and
 
 - **C++20** (primary), **C11** — core libraries
 - **Rust 1.95** — `trusttunnel/setup_wizard/`, `trusttunnel/settings/`,
-  `trusttunnel/deeplink-ffi/`, `trusttunnel/client-ffi/`
+  `trusttunnel/deeplink-ffi/`, `trusttunnel/client-ffi/`,
+  `trusttunnel/subscription/`, `trusttunnel/subscription-ffi/`
 - **Kotlin** — Android platform adapter
 - **Swift / Objective-C** — Apple platform adapter
 - **Dart (Flutter)** — test app (`platform/testapp/`)
@@ -34,7 +35,7 @@ See [README.md](README.md) for full product details and
 | `core/` | Core VPN logic: tunnel, upstream connectors (HTTP/2, HTTP/3), DNS, SOCKS listener, TUN device |
 | `net/` | Network layer: HTTP sessions, TLS, QUIC, sockets, OS tunnel, DNS management, pinger |
 | `tcpip/` | TCP/IP stack: lwIP integration, TCP/UDP/ICMP raw handling, packet pool |
-| `trusttunnel/` | CLI client app, config parsing; contains Rust sub-crates: `deeplink-ffi/`, `settings/`, `setup_wizard/` (wizard library), `client-ffi/` (C++ client FFI) |
+| `trusttunnel/` | CLI client app, config parsing; contains Rust sub-crates: `deeplink-ffi/`, `settings/`, `setup_wizard/` (wizard library), `client-ffi/` (C++ client FFI), `subscription/` (subscription fetch/apply), `subscription-ffi/` (C subscription FFI) |
 | `platform/android/` | Android adapter (Kotlin/Gradle) |
 | `platform/apple/` | Apple adapter (Swift/ObjC, CocoaPods, XCFramework) |
 | `platform/windows/` | Windows adapter (C++/CMake) |
@@ -82,7 +83,7 @@ CI run means the same configuration built locally.
 | `make all` | Build the client binary; the default target |
 | `make test` | Run all tests (`test-cpp` + `test-rust`) |
 | `make test-cpp` | Build libs → build test targets → run `ctest` |
-| `make test-rust` | `cargo test` on the setup_wizard workspace |
+| `make test-rust` | `cargo test` on the `trusttunnel/` Rust workspace |
 | `make test-live` | Build and run the live (network-dependent) tests |
 | `make lint` | Run all linters (`lint-md` + `lint-rust` + `lint-cpp`) |
 | `make lint-cpp` | `clang-format` check + `clangd-tidy` |

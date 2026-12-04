@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Subscription URL support: the `[endpoint.subscription]` config table, subscription URL import in the setup wizard, `trusttunnel_client --refresh`, the `SIGHUP` config reload on Linux and macOS, the subscription URL round-trip in deep-links, and the subscription fetch API in the platform adapters.
+
 ### Changed
 
 - The library now uses 3 parallel HTTP/2 sessions with up to 8 connections on each by default (previously 8 sessions and 5 connections); `VpnEndpoint::http2_sessions_num` sets the maximum number of parallel HTTP/2 sessions with the endpoint (ignored for HTTP/3).

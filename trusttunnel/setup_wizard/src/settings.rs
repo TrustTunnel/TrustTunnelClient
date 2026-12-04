@@ -1,316 +1,16 @@
-pub use trusttunnel_settings::Endpoint;
+pub use trusttunnel_settings::{Endpoint, Listener, Settings, SocksListener, TunListener};
 
+use crate::subscription;
 use crate::user_interaction::{
     ask_for_agreement, ask_for_agreement_with_default, ask_for_input, ask_for_input_raw_line,
     ask_for_password, select_variant,
 };
 use crate::Mode;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::fmt;
 use std::fs;
 use std::ops::Not;
 use x509_parser::extensions::GeneralName;
-
-macro_rules! docgen {
-    (
-        $(#{doc($($args1:tt)*)})?
-        $(#[$meta1:meta])*
-        $vis1:vis struct $Struct:ident {
-            $(
-                $(#{doc($($args2:tt)*)})?
-                $(#[$meta2:meta])*
-                $vis2:vis $field:ident: $ty:ty,
-            )*
-        }
-    ) => {
-        $(#[doc = $($args1)*])?
-        $(#[$meta1])*
-        $vis1 struct $Struct {
-            $(
-                $(#[doc = $($args2)*])?
-                $(#[$meta2])*
-                $vis2 $field: $ty,
-            )*
-        }
-
-        impl $Struct {
-            $(
-                pub fn doc() -> &'static str {
-                    std::concat!($($args1)*).into()
-                }
-            )?
-
-            paste::paste! {
-                $(
-                    $(
-                        pub fn [<doc_ $field>]() -> &'static str {
-                            std::concat!($($args2)*).into()
-                        }
-                    )?
-                )*
-            }
-        }
-    };
-}
-
-docgen! {
-    #[derive(Deserialize, Serialize)]
-    pub struct Settings {
-        #{doc("Logging level [info, debug, trace]")}
-        #[serde(default = "Settings::default_loglevel")]
-        pub loglevel: String,
-        #{doc(r#"VPN mode.
-Defines client connections routing policy:
-* general: route through a VPN endpoint all connections except ones which destinations are in exclusions,
-* selective: route through a VPN endpoint only the connections which destinations are in exclusions."#)}
-        #[serde(default = "Settings::default_vpn_mode")]
-        pub vpn_mode: String,
-        #{doc(r#"When disabled, all connection requests are routed directly to target hosts
-in case connection to VPN endpoint is lost. This helps not to break an
-Internet connection if user has poor connectivity to an endpoint.
-When enabled, incoming connection requests which should be routed through
-an endpoint will not be routed directly in that case."#)}
-        #[serde(default = "Settings::default_killswitch_enabled")]
-        pub killswitch_enabled: bool,
-        #{doc(r#"When the kill switch is enabled, on platforms where inbound connections are blocked by the
-kill switch, allow inbound connections to these local ports. An array of integers."#)}
-        #[serde(default = "Settings::default_killswitch_allow_ports")]
-        pub killswitch_allow_ports: Vec<u16>,
-        #{doc(r#"When enabled, a post-quantum group may be used for key exchange
-in TLS handshakes initiated by the VPN client."#)}
-        #[serde(default = "Settings::default_post_quantum_group_enabled")]
-        pub post_quantum_group_enabled: bool,
-        #{doc(r#"When enabled, all TCP connections to scannable ports are initially
-routed through a fake upstream to read the TLS SNI before making any real connection.
-This ensures site exclusions work correctly when a secure DNS resolver is configured
-outside of AdGuard VPN, or when the exclusion list contains wildcard entries (e.g. *.example.com)."#)}
-        #[serde(default = "Settings::default_exclusions_tcp_early_ack_enabled")]
-        pub exclusions_tcp_early_ack_enabled: bool,
-        #{doc(r#"When enabled, DNS-resolvable exclusions are pre-resolved in the background after the
-exclusion list is updated. This populates the suspects cache so that connections to
-excluded hosts are routed correctly without waiting for the first DNS response."#)}
-        #[serde(default = "Settings::default_exclusions_preresolve_enabled")]
-        pub exclusions_preresolve_enabled: bool,
-        #{doc(r#"Maximum number of exclusion domains to pre-resolve per cycle."#)}
-        #[serde(default = "Settings::default_exclusions_preresolve_max_queries")]
-        pub exclusions_preresolve_max_queries: u32,
-        #{doc(r#"Comma-separated list of ports considered "scannable" for domain extraction and exclusion matching.
-Supports individual ports and ranges, e.g. `443,80,8080:8090,853`.
-If empty, the default list is used."#)}
-        #[serde(default = "Settings::default_exclusions_scannable_ports")]
-        pub exclusions_scannable_ports: String,
-        #{doc(r#"Domains and addresses which should be routed in a special manner.
-Supported syntax:
-  * domain name
-    * if starts with "*.", any subdomain of the domain will be matched including
-      www-subdomain, but not the domain itself (e.g., `*.example.com` will match
-      `sub.example.com`, `sub.sub.example.com`, `www.example.com`, but not `example.com`)
-    * if starts with "www." or it's just a domain name, the domain itself and its
-      www-subdomain will be matched (e.g. `example.com` and `www.example.com` will
-      match `example.com` `www.example.com`, but not `sub.example.com`)
-  * ip address
-    * recognized formats are:
-      * [IPv6Address]:port
-      * [IPv6Address]
-      * IPv6Address
-      * IPv4Address:port
-      * IPv4Address
-    * if port is not specified, any port will be matched
-  * CIDR range
-    * recognized formats are:
-      * IPv4Address/mask
-      * IPv6Address/mask"#)}
-        #[serde(default)]
-        pub exclusions: Vec<String>,
-        pub endpoint: Endpoint,
-        #[serde(default)]
-        pub listener: Listener,
-    }
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Listener {
-    Socks(SocksListener),
-    Tun(TunListener),
-}
-
-impl Default for Listener {
-    fn default() -> Self {
-        Self::Socks(Default::default())
-    }
-}
-
-docgen! {
-    #[derive(Default, Deserialize, Serialize)]
-    pub struct SocksListener {
-        #{doc("IP address to bind the listener to")}
-        #[serde(default = "SocksListener::default_address")]
-        pub address: String,
-        #{doc("Username for authentication if desired")}
-        pub username: Option<String>,
-        #{doc("Password for authentication if desired")}
-        pub password: Option<String>,
-    }
-}
-
-docgen! {
-    #[derive(Deserialize, Serialize)]
-    pub struct TunListener {
-        #{doc(r#"Name of the interface used for connections made by the VPN client.
-On Linux, Windows and macOS, it is detected automatically if not specified.
-On Windows, an interface index as shown by `route print`, written as a string, may be used instead of a name."#)}
-        #[serde(default = "TunListener::default_bound_if")]
-        pub bound_if: String,
-        #{doc("Routes in CIDR notation to set to the virtual interface")}
-        #[serde(default = "TunListener::default_included_routes")]
-        pub included_routes: Vec<String>,
-        #{doc("Routes in CIDR notation to exclude from routing through the virtual interface")}
-        #[serde(default = "TunListener::default_excluded_routes")]
-        pub excluded_routes: Vec<String>,
-        #{doc("MTU size on the interface")}
-        #[serde(default = "TunListener::default_mtu_size")]
-        pub mtu_size: usize,
-        #{doc("TCP receive window size in bytes. 0 uses optimized default (256 KB). Adjust only for constrained environments")}
-        #[serde(default = "TunListener::default_tcp_recv_buf_size")]
-        pub tcp_recv_buf_size: usize,
-        #{doc("TCP send buffer size in bytes. 0 uses optimized default (256 KB). Adjust only for constrained environments")}
-        #[serde(default = "TunListener::default_tcp_send_buf_size")]
-        pub tcp_send_buf_size: usize,
-        #{doc("Allow changing system DNS servers")}
-        #[serde(default = "TunListener::default_change_system_dns")]
-        pub change_system_dns: bool,
-        #{doc(r#"TUN / Wintun device name.
-On Linux: TUN interface name (empty = kernel-assigned).
-On macOS: request a specific `utun<N>` unit (empty = kernel-assigned).
-On Windows: Wintun adapter name (empty = auto-generated from hostname)."#)}
-        #[serde(default = "TunListener::default_device_name")]
-        pub device_name: String,
-        #{doc("Attach to a pre-existing TUN device named `device_name` instead of creating one. Requires `device_name` to be non-empty. Linux only; ignored on Windows and macOS.")}
-        #[serde(default = "TunListener::default_use_existing")]
-        pub use_existing: bool,
-    }
-}
-
-impl Settings {
-    pub fn default_loglevel() -> String {
-        "info".into()
-    }
-
-    fn available_vpn_modes() -> &'static [&'static str] {
-        &["general", "selective"]
-    }
-
-    pub fn default_vpn_mode() -> String {
-        "general".into()
-    }
-
-    pub fn default_killswitch_enabled() -> bool {
-        true
-    }
-
-    pub fn default_killswitch_allow_ports() -> Vec<u16> {
-        Vec::new()
-    }
-
-    pub fn default_post_quantum_group_enabled() -> bool {
-        // Keep in sync with common/include/vpn/default_settings.h
-        // VPN_DEFAULT_POST_QUANTUM_GROUP_ENABLED
-        true
-    }
-
-    pub fn default_exclusions_tcp_early_ack_enabled() -> bool {
-        // Keep in sync with common/src/default_settings.h
-        // VPN_DEFAULT_EXCLUSIONS_TCP_EARLY_ACK_ENABLED
-        false
-    }
-
-    pub fn default_exclusions_preresolve_enabled() -> bool {
-        // Keep in sync with common/src/default_settings.h
-        // VPN_DEFAULT_EXCLUSIONS_PRERESOLVE_ENABLED
-        true
-    }
-
-    pub fn default_exclusions_preresolve_max_queries() -> u32 {
-        // Keep in sync with common/src/default_settings.h
-        // VPN_DEFAULT_EXCLUSIONS_PRERESOLVE_MAX_QUERIES
-        50
-    }
-
-    pub fn default_exclusions_scannable_ports() -> String {
-        // Keep in sync with common/src/default_settings.h
-        // VPN_DEFAULT_EXCLUSIONS_SCANNABLE_PORTS
-        "443,80,8080,8008,853".into()
-    }
-}
-
-impl Listener {
-    pub fn default_kind() -> String {
-        "tun".into()
-    }
-
-    fn available_kinds() -> &'static [&'static str] {
-        &["socks", "tun"]
-    }
-
-    pub fn to_kind_string(&self) -> String {
-        match self {
-            Listener::Socks(_) => "socks",
-            Listener::Tun(_) => "tun",
-        }
-        .into()
-    }
-}
-
-impl SocksListener {
-    pub fn default_address() -> String {
-        "127.0.0.1:1080".into()
-    }
-}
-
-impl TunListener {
-    pub fn default_bound_if() -> String {
-        "".into()
-    }
-
-    pub fn default_included_routes() -> Vec<String> {
-        vec!["0.0.0.0/0".into(), "2000::/3".into()]
-    }
-
-    pub fn default_excluded_routes() -> Vec<String> {
-        vec![
-            "0.0.0.0/8".into(),
-            "10.0.0.0/8".into(),
-            "169.254.0.0/16".into(),
-            "172.16.0.0/12".into(),
-            "192.168.0.0/16".into(),
-            "224.0.0.0/3".into(),
-        ]
-    }
-    pub fn default_mtu_size() -> usize {
-        1350
-    }
-
-    pub fn default_tcp_recv_buf_size() -> usize {
-        0
-    }
-
-    pub fn default_tcp_send_buf_size() -> usize {
-        0
-    }
-
-    pub fn default_change_system_dns() -> bool {
-        true
-    }
-
-    pub fn default_device_name() -> String {
-        "".into()
-    }
-
-    pub fn default_use_existing() -> bool {
-        false
-    }
-}
 
 macro_rules! opt_field {
     ($x:expr, $field:ident) => {
@@ -366,249 +66,108 @@ pub fn build(template: Option<&Settings>) -> Option<Settings> {
 fn build_endpoint(template: Option<&Endpoint>) -> Option<Endpoint> {
     let predefined_params = crate::get_predefined_params().clone();
 
-    // Deep-link import: if provided via CLI, decode and return immediately
-    if let Some(ref deeplink_uri) = predefined_params.deeplink {
-        return endpoint_from_deeplink(deeplink_uri);
-    }
+    // Pick the import source: a deep-link (CLI flag or interactive choice),
+    // an endpoint config file, or a bare subscription URL; none of those
+    // means manual assembly below.
+    let mut deeplink_uri = predefined_params.deeplink.clone();
 
-    // In interactive mode, offer a choice between config file and deep-link
-    let endpoint_config: Option<EndpointConfig> =
-        if crate::get_mode() == Mode::Interactive && predefined_params.endpoint_config.is_none() {
-            let selection = crate::user_interaction::select_index(
-                "How would you like to provide endpoint configuration?",
-                &["Endpoint config file", "Deep-link URI (tt://...)"],
-                Some(0),
-            );
-            match selection {
-                0 => {
-                    // Endpoint config file path
-                    empty_to_none(ask_for_input(
-                        "Path to endpoint config, empty if no",
-                        Some("".to_string()),
-                    ))
-                    .and_then(|x| {
-                        fs::read_to_string(&x)
-                            .map_err(|e| panic!("Failed to read endpoint config file:\n{}", e))
-                            .ok()
-                    })
-                    .and_then(|x| {
-                        toml::de::from_str(x.as_str())
-                            .map_err(|e| panic!("Failed to parse endpoint config:\n{}", e))
-                            .ok()
-                    })
-                }
-                1 => {
-                    // Deep-link URI
-                    let uri = ask_for_input_raw_line("Paste deep-link URI");
-                    return endpoint_from_deeplink(&uri);
-                }
-                _ => unreachable!(),
-            }
-        } else {
-            empty_to_none(ask_for_input(
-                "Path to endpoint config, empty if no",
-                predefined_params.endpoint_config.or(Some("".to_string())),
-            ))
-            .and_then(|x| {
-                fs::read_to_string(&x)
-                    .map_err(|e| panic!("Failed to read endpoint config file:\n{}", e))
-                    .ok()
-            })
-            .and_then(|x| {
-                toml::de::from_str(x.as_str())
-                    .map_err(|e| panic!("Failed to parse endpoint config:\n{}", e))
-                    .ok()
-            })
-        };
-    let mut x = Endpoint {
-        addresses: endpoint_config
-            .as_ref()
-            .and_then(|x| x.addresses.clone().into())
-            .or_else(|| {
-                ask_for_input::<String>(
-                    &format!(
-                        "{}\nMust be delimited by whitespace.\n",
-                        Endpoint::doc_addresses()
-                    ),
-                    predefined_params
-                        .endpoint_addresses
-                        .or(opt_field!(template, addresses).cloned())
-                        .map(|x| x.join(" ")),
-                )
-                .split_whitespace()
-                .map(String::from)
-                .collect::<Vec<String>>()
-                .into()
-            })
-            .unwrap(),
-        has_ipv6: endpoint_config
-            .as_ref()
-            .and_then(|x| x.has_ipv6.into())
-            .or(opt_field!(template, has_ipv6).cloned())
-            .unwrap_or_else(Endpoint::default_has_ipv6),
-        username: endpoint_config
-            .as_ref()
-            .and_then(|x| x.username.clone().into())
-            .or_else(|| {
-                ask_for_input(
-                    Endpoint::doc_username(),
-                    predefined_params
-                        .credentials
-                        .clone()
-                        .unzip()
-                        .0
-                        .or(opt_field!(template, username).cloned()),
-                )
-                .into()
-            })
-            .unwrap(),
-        password: endpoint_config
-            .as_ref()
-            .and_then(|x| x.password.clone().into())
-            .or_else(|| {
-                predefined_params
-                    .credentials
-                    .unzip()
-                    .1
-                    .unwrap_or_else(|| {
-                        opt_field!(template, password)
-                            .cloned()
-                            .and_then(empty_to_none)
-                            .and_then(|x| {
-                                ask_for_agreement("Overwrite password?").not().then_some(x)
-                            })
-                            .unwrap_or_else(|| ask_for_password(Endpoint::doc_password()))
-                    })
-                    .into()
-            })
-            .unwrap(),
-        client_random: endpoint_config
-            .as_ref()
-            .and_then(|x| x.client_random.clone().into())
-            .or(opt_field!(template, client_random).cloned())
-            .unwrap_or_default(),
-        client_random_auth_key: endpoint_config
-            .as_ref()
-            .and_then(|x| x.client_random_auth_key.clone().into())
-            .or(opt_field!(template, client_random_auth_key).cloned())
-            .unwrap_or_default(),
-        skip_verification: endpoint_config
-            .as_ref()
-            .and_then(|x| x.skip_verification.into())
-            .or(opt_field!(template, skip_verification).cloned())
-            .unwrap_or_else(Endpoint::default_skip_verification),
-        upstream_protocol: endpoint_config
-            .as_ref()
-            .and_then(|x| x.upstream_protocol.clone().into())
-            .or(opt_field!(template, upstream_protocol).cloned())
-            .unwrap_or_else(Endpoint::default_upstream_protocol),
-        tls_profile: endpoint_config
-            .as_ref()
-            .and_then(|x| empty_to_none(x.tls_profile.clone()))
-            .or(opt_field!(template, tls_profile).cloned())
-            .unwrap_or_else(Endpoint::default_tls_profile),
-        anti_dpi: endpoint_config
-            .as_ref()
-            .and_then(|x| x.anti_dpi.into())
-            .or(opt_field!(template, anti_dpi).cloned())
-            .unwrap_or_else(Endpoint::default_anti_dpi),
-        custom_sni: endpoint_config
-            .as_ref()
-            .and_then(|x| empty_to_none(x.custom_sni.clone()))
-            .unwrap_or_default(),
-        dns_upstreams: endpoint_config
-            .as_ref()
-            .map(|x| x.dns_upstreams.clone())
-            .or_else(|| {
-                ask_for_input::<String>(
-                    &format!(
-                        "{}\nDelimit by whitespace, leave empty for default.",
-                        Endpoint::doc_dns_upstreams()
-                    ),
-                    opt_field!(template, dns_upstreams)
-                        .map(|v| v.join(" "))
-                        .or(Some("".to_string())),
-                )
-                .split_whitespace()
-                .map(String::from)
-                .collect::<Vec<String>>()
-                .into()
-            })
-            .unwrap_or_default(),
-        name: endpoint_config
-            .as_ref()
-            .and_then(|x| x.name.clone())
-            .or_else(|| opt_field!(template, name).cloned().flatten())
-            .and_then(empty_to_none),
-        ..Default::default()
+    // A bare --subscription-url is itself an import source in non-interactive
+    // mode; in interactive mode it only pre-selects the source in the menu.
+    let mut subscription_url = if crate::get_mode() == Mode::NonInteractive {
+        predefined_params.subscription_url.clone()
+    } else {
+        None
     };
 
-    if let Some(config) = &endpoint_config {
-        x.hostname = config.hostname.clone();
-        x.certificate = empty_to_none(config.certificate.clone());
-    } else {
-        let (hostname, certificate) = if crate::get_mode() == Mode::NonInteractive {
-            (
-                predefined_params.hostname.clone(),
-                predefined_params.certificate.and_then(|x| {
-                    fs::read_to_string(&x)
-                        .expect("Failed to read certificate")
-                        .into()
-                }),
-            )
-        } else if let Some(cert) = opt_field!(template, certificate)
-            .cloned()
-            .flatten()
-            .and_then(parse_cert)
-            .and_then(|x| {
-                ask_for_agreement(&format!("Use an existent certificate? {:?}", x)).then_some(x)
-            })
-        {
-            (
-                Some(cert.common_name),
-                opt_field!(template, certificate).cloned().flatten(),
-            )
-        } else if let Some(cert) = empty_to_none(ask_for_input::<String>(
-            &format!(
-                "{}\nEnter a path to certificate:",
-                Endpoint::doc_certificate()
-            ),
-            Some("".into()),
-        )) {
-            let contents = fs::read_to_string(&cert).expect("Failed to read certificate");
-            match parse_cert(contents.clone()) {
-                Some(parsed) => (Some(parsed.common_name), Some(contents)),
-                None => {
-                    panic!("Couldn't parse provided certificate");
-                }
-            }
-        } else {
-            (None, None)
-        };
-
-        x.hostname = ask_for_input(
-            Endpoint::doc_hostname(),
-            predefined_params
-                .hostname
-                .or(opt_field!(template, hostname).cloned())
-                .or(hostname),
+    let endpoint_config: Option<EndpointConfig> = if deeplink_uri.is_some() {
+        None
+    } else if crate::get_mode() == Mode::Interactive && predefined_params.endpoint_config.is_none()
+    {
+        let selection = crate::user_interaction::select_index(
+            "How would you like to provide endpoint configuration?",
+            &[
+                "Endpoint config file",
+                "Deep-link URI (tt://...)",
+                "Subscription URL (https://...)",
+            ],
+            Some(if predefined_params.subscription_url.is_some() {
+                2
+            } else {
+                0
+            }),
         );
-        x.custom_sni = empty_to_none(ask_for_input(
-            &format!("{}\nLeave empty if not needed.", Endpoint::doc_custom_sni()),
+        match selection {
+            0 => read_endpoint_config(empty_to_none(ask_for_input(
+                "Path to endpoint config, empty if no",
+                Some("".to_string()),
+            ))),
+            1 => {
+                deeplink_uri = Some(ask_for_input_raw_line("Paste deep-link URI"));
+                None
+            }
+            2 => {
+                subscription_url = Some(ask_for_input(
+                    "Subscription URL",
+                    predefined_params
+                        .subscription_url
+                        .clone()
+                        .or(Some("".to_string())),
+                ));
+                None
+            }
+            _ => unreachable!(),
+        }
+    } else {
+        read_endpoint_config(empty_to_none(ask_for_input(
+            "Path to endpoint config, empty if no",
             predefined_params
-                .custom_sni
-                .or(opt_field!(template, custom_sni).cloned())
+                .endpoint_config
+                .clone()
                 .or(Some("".to_string())),
-        ))
-        .unwrap_or_default();
-        x.certificate = certificate;
+        )))
+    };
+    // Build the candidate from the selected import source.
+    let mut x = if let Some(uri) = deeplink_uri.as_deref() {
+        endpoint_from_deeplink(uri)
+    } else if let Some(config) = &endpoint_config {
+        candidate_from_endpoint_config(config)
+    } else if let Some(url) = subscription_url.as_deref() {
+        candidate_from_subscription_url(url.to_string())
+    } else {
+        build_endpoint_manually(template, &predefined_params)
+    };
+
+    // Explicit CLI values override whatever the import source provides.
+    // Set before the fetch so they also win over the subscription response.
+    if let Some(name) = &predefined_params.name {
+        x.name = Some(name.clone());
+    }
+    if !predefined_params.dns.is_empty() {
+        x.dns_upstreams = predefined_params.dns.clone();
     }
 
-    if x.certificate.is_some() {
-        parse_cert(x.certificate.clone().unwrap()).expect("Couldn't parse provided certificate");
+    // Fetch the subscription before the configuration is presented to the
+    // user, so the confirmation shows the live parameters. A failed fetch is
+    // fatal for a subscription-only import; when the import source also
+    // carried complete static parameters, warn and keep them.
+    if x.subscription.is_some() {
+        match subscription::fetch_and_apply(&mut x) {
+            Ok(()) => {}
+            Err(error) if is_complete(&x) => {
+                eprintln!(
+                    "WARNING: Could not fetch the subscription; the exported parameters may be stale ({error})"
+                );
+            }
+            Err(error) => {
+                eprintln!("Could not fetch the subscription: {error}");
+                return None;
+            }
+        }
     }
 
-    if endpoint_config.is_none() {
+    // Imports carry skip_verification from their source; only ask for it
+    // when assembling the endpoint manually.
+    if deeplink_uri.is_none() && endpoint_config.is_none() && subscription_url.is_none() {
         x.skip_verification = x.certificate.is_none()
             && ask_for_agreement_with_default(
                 &format!("{}\n", Endpoint::doc_skip_verification()),
@@ -618,7 +177,180 @@ fn build_endpoint(template: Option<&Endpoint>) -> Option<Endpoint> {
             );
     }
 
+    // Confirm or override the creation-only fields interactively, whatever
+    // the source was.
+    if crate::get_mode() == Mode::Interactive {
+        let name = ask_for_input::<String>("Server name", x.name.clone().or(Some("".to_string())));
+        if !name.is_empty() {
+            x.name = Some(name);
+        }
+        let dns = ask_for_input::<String>(
+            &format!("{}\nDelimit by whitespace.", Endpoint::doc_dns_upstreams()),
+            Some(x.dns_upstreams.join(" ")),
+        );
+        if !dns.is_empty() {
+            x.dns_upstreams = dns.split_whitespace().map(str::to_string).collect();
+        }
+    }
+
+    // Compute the summary after any subscription fetch: the fetch may have
+    // replaced the certificate, and the confirmation must describe the one
+    // being exported.
+    let cert_infos = x
+        .certificate
+        .as_deref()
+        .map(cert_infos_from_pem)
+        .unwrap_or_default();
+
+    if !display_and_confirm_endpoint(&x, &cert_infos) {
+        return None;
+    }
+
     Some(x)
+}
+
+fn build_endpoint_manually(
+    template: Option<&Endpoint>,
+    predefined_params: &crate::PredefinedParameters,
+) -> Endpoint {
+    let mut x = Endpoint {
+        addresses: ask_for_input::<String>(
+            &format!(
+                "{}\nMust be delimited by whitespace.\n",
+                Endpoint::doc_addresses()
+            ),
+            predefined_params
+                .endpoint_addresses
+                .clone()
+                .or(opt_field!(template, addresses).cloned())
+                .map(|x| x.join(" ")),
+        )
+        .split_whitespace()
+        .map(String::from)
+        .collect(),
+        has_ipv6: opt_field!(template, has_ipv6)
+            .cloned()
+            .unwrap_or_else(Endpoint::default_has_ipv6),
+        username: ask_for_input(
+            Endpoint::doc_username(),
+            predefined_params
+                .credentials
+                .clone()
+                .unzip()
+                .0
+                .or(opt_field!(template, username).cloned()),
+        ),
+        password: predefined_params
+            .credentials
+            .clone()
+            .unzip()
+            .1
+            .unwrap_or_else(|| {
+                opt_field!(template, password)
+                    .cloned()
+                    .and_then(empty_to_none)
+                    .and_then(|x| ask_for_agreement("Overwrite password?").not().then_some(x))
+                    .unwrap_or_else(|| ask_for_password(Endpoint::doc_password()))
+            }),
+        client_random: opt_field!(template, client_random)
+            .cloned()
+            .unwrap_or_default(),
+        client_random_auth_key: opt_field!(template, client_random_auth_key)
+            .cloned()
+            .unwrap_or_default(),
+        skip_verification: opt_field!(template, skip_verification)
+            .cloned()
+            .unwrap_or_else(Endpoint::default_skip_verification),
+        upstream_protocol: opt_field!(template, upstream_protocol)
+            .cloned()
+            .unwrap_or_else(Endpoint::default_upstream_protocol),
+        tls_profile: opt_field!(template, tls_profile)
+            .cloned()
+            .unwrap_or_else(Endpoint::default_tls_profile),
+        anti_dpi: opt_field!(template, anti_dpi)
+            .cloned()
+            .unwrap_or_else(Endpoint::default_anti_dpi),
+        // Asked by the creation-only confirmation after the endpoint is built
+        dns_upstreams: opt_field!(template, dns_upstreams)
+            .cloned()
+            .unwrap_or_default(),
+        name: opt_field!(template, name).cloned().flatten(),
+        subscription: opt_field!(template, subscription).cloned().flatten(),
+        ..Default::default()
+    };
+
+    let (hostname, certificate) = if crate::get_mode() == Mode::NonInteractive {
+        (
+            predefined_params.hostname.clone(),
+            predefined_params.certificate.clone().and_then(|x| {
+                fs::read_to_string(&x)
+                    .expect("Failed to read certificate")
+                    .into()
+            }),
+        )
+    } else if let Some(cert) = opt_field!(template, certificate)
+        .cloned()
+        .flatten()
+        .and_then(parse_cert)
+        .and_then(|x| {
+            ask_for_agreement(&format!("Use an existent certificate? {:?}", x)).then_some(x)
+        })
+    {
+        (
+            Some(cert.common_name),
+            opt_field!(template, certificate).cloned().flatten(),
+        )
+    } else if let Some(cert) = empty_to_none(ask_for_input::<String>(
+        &format!(
+            "{}\nEnter a path to certificate:",
+            Endpoint::doc_certificate()
+        ),
+        Some("".into()),
+    )) {
+        let contents = fs::read_to_string(&cert).expect("Failed to read certificate");
+        match parse_cert(contents.clone()) {
+            Some(parsed) => (Some(parsed.common_name), Some(contents)),
+            None => {
+                panic!("Couldn't parse provided certificate");
+            }
+        }
+    } else {
+        (None, None)
+    };
+
+    x.hostname = ask_for_input(
+        Endpoint::doc_hostname(),
+        predefined_params
+            .hostname
+            .clone()
+            .or(opt_field!(template, hostname).cloned())
+            .or(hostname),
+    );
+    x.custom_sni = empty_to_none(ask_for_input(
+        &format!("{}\nLeave empty if not needed.", Endpoint::doc_custom_sni()),
+        predefined_params
+            .custom_sni
+            .clone()
+            .or(opt_field!(template, custom_sni).cloned())
+            .or(Some("".to_string())),
+    ))
+    .unwrap_or_default();
+    x.certificate = certificate;
+
+    x
+}
+
+fn read_endpoint_config(path: Option<String>) -> Option<EndpointConfig> {
+    path.and_then(|x| {
+        fs::read_to_string(&x)
+            .map_err(|e| panic!("Failed to read endpoint config file:\n{}", e))
+            .ok()
+    })
+    .and_then(|x| {
+        toml::de::from_str(x.as_str())
+            .map_err(|e| panic!("Failed to parse endpoint config:\n{}", e))
+            .ok()
+    })
 }
 
 fn build_listener(template: Option<&Listener>) -> Listener {
@@ -736,7 +468,7 @@ pub struct EndpointConfig {
     username: String,
     #[serde(default)]
     password: String,
-    #[serde(default)]
+    #[serde(default, alias = "client_random_prefix")]
     client_random: String,
     #[serde(default)]
     client_random_auth_key: String,
@@ -755,7 +487,60 @@ pub struct EndpointConfig {
     #[serde(default)]
     dns_upstreams: Vec<String>,
     #[serde(default)]
-    name: Option<String>,
+    name: String,
+    #[serde(default)]
+    subscription_url: Option<String>,
+}
+
+/// Normalize one import source into a candidate endpoint, before any subscription overlay runs
+fn candidate_from_endpoint_config(config: &EndpointConfig) -> Endpoint {
+    Endpoint {
+        hostname: config.hostname.clone(),
+        addresses: config.addresses.clone(),
+        has_ipv6: config.has_ipv6,
+        username: config.username.clone(),
+        password: config.password.clone(),
+        client_random: config.client_random.clone(),
+        client_random_auth_key: config.client_random_auth_key.clone(),
+        skip_verification: config.skip_verification,
+        certificate: empty_to_none(config.certificate.clone()),
+        upstream_protocol: config.upstream_protocol.clone(),
+        tls_profile: empty_to_none(config.tls_profile.clone())
+            .unwrap_or_else(Endpoint::default_tls_profile),
+        anti_dpi: config.anti_dpi,
+        custom_sni: config.custom_sni.clone(),
+        dns_upstreams: config.dns_upstreams.clone(),
+        name: empty_to_none(config.name.clone()),
+        subscription: config
+            .subscription_url
+            .clone()
+            .and_then(empty_to_none)
+            .map(|url| trusttunnel_settings::EndpointSubscription {
+                url,
+                last_fetched_at: None,
+            }),
+    }
+}
+
+/// Build a candidate carrying only a subscription URL; the subscription
+/// fetch fills in everything else.
+fn candidate_from_subscription_url(url: String) -> Endpoint {
+    Endpoint {
+        subscription: Some(trusttunnel_settings::EndpointSubscription {
+            url,
+            last_fetched_at: None,
+        }),
+        ..Endpoint::default()
+    }
+}
+
+/// Check that the fields required to connect are all non-empty
+fn is_complete(endpoint: &Endpoint) -> bool {
+    !endpoint.hostname.is_empty()
+        && !endpoint.addresses.is_empty()
+        && endpoint.addresses.iter().all(|a| !a.is_empty())
+        && !endpoint.username.is_empty()
+        && !endpoint.password.is_empty()
 }
 
 #[derive(Debug)]
@@ -863,6 +648,7 @@ impl fmt::Display for EndpointSummary<'_> {
         write!(
             f,
             "
+  Name:              {}
   Hostname:          {}
   Addresses:         {}
   Custom SNI:        {}
@@ -876,7 +662,8 @@ impl fmt::Display for EndpointSummary<'_> {
   Protocol:          {}
   TLS profile:       {}
   Anti-DPI:          {}
-  DNS upstreams:       {}",
+  DNS upstreams:     {}",
+            ep.name.as_deref().unwrap_or("(none)"),
             ep.hostname,
             addresses,
             custom_sni,
@@ -894,15 +681,14 @@ impl fmt::Display for EndpointSummary<'_> {
     }
 }
 
-fn verify_deeplink_certificates(der_bytes: &[u8]) -> Vec<CertInfo> {
-    let pem = trusttunnel_deeplink::cert::der_to_pem(der_bytes)
-        .expect("Failed to convert deep-link certificate from DER to PEM");
-
-    let certs = rustls_pemfile::certs(&mut pem.as_bytes())
-        .expect("Failed to parse PEM certificates from deep-link");
+/// Parse a PEM certificate bundle and collect the summary info for the
+/// confirmation display. Panic on a malformed, empty or expired bundle.
+fn cert_infos_from_pem(pem: &str) -> Vec<CertInfo> {
+    let certs =
+        rustls_pemfile::certs(&mut pem.as_bytes()).expect("Failed to parse PEM certificates");
 
     if certs.is_empty() {
-        panic!("Deep-link certificate field contains no valid certificates");
+        panic!("The certificate bundle contains no valid certificates");
     }
 
     let mut cert_infos = Vec::new();
@@ -940,27 +726,21 @@ fn display_and_confirm_endpoint(endpoint: &Endpoint, cert_infos: &[CertInfo]) ->
     if crate::get_mode() == Mode::Interactive
         && !ask_for_agreement_with_default("Accept this configuration?", false)
     {
-        eprintln!("Deep-link configuration declined by user.");
+        eprintln!("Endpoint configuration declined by user.");
         return false;
     }
 
     true
 }
 
-pub fn endpoint_from_deeplink(uri: &str) -> Option<Endpoint> {
+/// Decode the deep-link and return the endpoint it describes. The
+/// certificate is validated when the confirmation summary is built, after
+/// any subscription fetch has overlaid the live parameters.
+pub fn endpoint_from_deeplink(uri: &str) -> Endpoint {
     let config = trusttunnel_deeplink::decode(uri)
         .unwrap_or_else(|e| panic!("Failed to decode deep-link URI: {}", e));
-
-    let cert_infos = config
-        .certificate
-        .as_ref()
-        .map(|der| verify_deeplink_certificates(der))
-        .unwrap_or_default();
-
-    let endpoint = trusttunnel_settings::endpoint_from_deeplink_config(config)
-        .unwrap_or_else(|e| panic!("Failed to convert deep-link config: {}", e));
-
-    display_and_confirm_endpoint(&endpoint, &cert_infos).then_some(endpoint)
+    trusttunnel_settings::endpoint_from_deeplink_config(config)
+        .unwrap_or_else(|e| panic!("Failed to convert deep-link config: {}", e))
 }
 
 #[cfg(test)]
@@ -996,10 +776,10 @@ mod tests {
         let uri = trusttunnel_deeplink::encode(&config).unwrap();
         let decoded = trusttunnel_deeplink::decode(&uri).unwrap();
 
-        assert_eq!(decoded.hostname, Some("test.host".to_string()));
+        assert_eq!(decoded.hostname.as_deref(), Some("test.host"));
         assert_eq!(decoded.addresses.len(), 2);
-        assert_eq!(decoded.username, Some("user1".to_string()));
-        assert_eq!(decoded.password, Some("pass1".to_string()));
+        assert_eq!(decoded.username.as_deref(), Some("user1"));
+        assert_eq!(decoded.password.as_deref(), Some("pass1"));
         assert_eq!(decoded.client_random_prefix, Some("aabb".to_string()));
         assert_eq!(decoded.client_random_auth_key, Some("aabbccdd".to_string()));
         assert_eq!(decoded.tls_profile, Some(TlsProfile::Firefox));
@@ -1011,15 +791,134 @@ mod tests {
         assert!(decoded.anti_dpi);
     }
 
+    // A self-signed certificate valid until 2126; generated once for the tests.
+    const TEST_CERT_PEM: &str = "-----BEGIN CERTIFICATE-----\n\
+        MIICzzCCAbegAwIBAgIUa7LC0WpYc7i8r38ipmuQTGcsyKMwDQYJKoZIhvcNAQEL\n\
+        BQAwDzENMAsGA1UEAwwEdGVzdDAgFw0yNjEwMDUxOTI4MTJaGA8yMTI2MDkxMTE5\n\
+        MjgxMlowDzENMAsGA1UEAwwEdGVzdDCCASIwDQYJKoZIhvcNAQEBBQADggEPADCC\n\
+        AQoCggEBALtq62lU79lRSqdRZTPO9TQzPFZeJQF9RAG2ujS9P6I19cZnTq7nJki1\n\
+        rm8bKVxj9BLtwU8WGojXPf5HVbDR47cTYTJZ4XnuOX7TQPZCwQ/fuzfyr77r+JgC\n\
+        ozea+w6HQmq9sZ8sYYRja8gsMPRtLizFIuBGUm9VdWm2oW8EXFjBbZ67jZ2nDQEK\n\
+        iAlLHnc6imqimgmlPpOwmwh0TgD9MZQ46V9jLDfvNAztmZrvRURngN1fKAJdeZxZ\n\
+        xfXgvxMeMKJIuRucPr1+QL54ZjrQWUmxb+4X+hjw+gYtNe5VEQBW99qrPJyg9PFG\n\
+        Ottg3j0rRTRccHW9zYVA6dqaA4fgOgMCAwEAAaMhMB8wHQYDVR0OBBYEFKEOCvDy\n\
+        mr6cqa/3qphZ81uSaCAyMA0GCSqGSIb3DQEBCwUAA4IBAQCBfyAQlBfyW+f+B84W\n\
+        /Yry+XwNzu6+to8PjZ0nagRsq/kqR4ew5/oOP4pf6coPbRYXvGN0hvytj20vs5Iv\n\
+        2I6Demdjw6Bp9GXW2Q/QfkMwmmvcAa2zMJtvKc8DxrFz0eMBd7nbfBfIaqvPLyiG\n\
+        /XOmKlJEJvj9z+nWPNLUSd4fkxQRP0thOKDfsu5A9m9C/fSmw51VshV20+RxTrGg\n\
+        0dSlzHhl0woopVKcb+PGoCQ5T9OhwZPGDGLlrSZyWZv19CkpbTPe7fDN7mDvbt+n\n\
+        Nls8iCgCQwB8pRfuJD68kDQMmtJHmkUtpxD8WAiRgs/yzUYXFawRvdPfoWml87jx\n\
+        BO6G\n\
+        -----END CERTIFICATE-----\n";
+
     #[test]
-    fn test_verify_deeplink_certificates_empty() {
-        let result = std::panic::catch_unwind(|| verify_deeplink_certificates(&[]));
+    fn cert_infos_from_pem_reads_certificate_summary() {
+        let infos = cert_infos_from_pem(TEST_CERT_PEM);
+        assert_eq!(infos.len(), 1);
+        assert_eq!(infos[0].common_name, "test");
+        assert!(infos[0].expiration_date.contains("2126"));
+    }
+
+    #[test]
+    fn cert_infos_from_pem_rejects_garbage() {
+        let result = std::panic::catch_unwind(|| cert_infos_from_pem("not a pem"));
         assert!(result.is_err());
     }
 
     #[test]
-    fn test_verify_deeplink_certificates_invalid_der() {
-        let result = std::panic::catch_unwind(|| verify_deeplink_certificates(&[0xFF, 0x00, 0x01]));
+    fn cert_infos_from_pem_rejects_empty_bundle() {
+        let result = std::panic::catch_unwind(|| cert_infos_from_pem(""));
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn endpoint_config_reads_client_random_prefix() {
+        let toml_str = r#"
+hostname = "vpn.example.com"
+addresses = ["1.2.3.4:443"]
+username = "alice"
+password = "s3cr3t"
+client_random_prefix = "aabb/16"
+"#;
+        let config: EndpointConfig = toml::from_str(toml_str).unwrap();
+        assert_eq!(config.client_random, "aabb/16");
+    }
+
+    #[test]
+    fn endpoint_config_still_reads_client_random() {
+        let toml_str = "client_random = \"ccdd\"\n";
+        let config: EndpointConfig = toml::from_str(toml_str).unwrap();
+        assert_eq!(config.client_random, "ccdd");
+    }
+
+    #[test]
+    fn endpoint_config_reads_subscription_url() {
+        let toml_str = r#"
+hostname = "vpn.example.com"
+subscription_url = "https://u:p@vpn.example.com/subscription"
+"#;
+        let config: EndpointConfig = toml::from_str(toml_str).unwrap();
+        assert_eq!(
+            config.subscription_url.as_deref(),
+            Some("https://u:p@vpn.example.com/subscription")
+        );
+    }
+
+    #[test]
+    fn candidate_from_endpoint_config_carries_subscription() {
+        let config: EndpointConfig = toml::from_str(
+            r#"
+hostname = "vpn.example.com"
+addresses = ["1.2.3.4:443"]
+username = "alice"
+password = "s3cr3t"
+subscription_url = "https://u:p@vpn.example.com/subscription"
+"#,
+        )
+        .unwrap();
+        let candidate = candidate_from_endpoint_config(&config);
+        assert_eq!(candidate.hostname, "vpn.example.com");
+        assert_eq!(
+            candidate.subscription.as_ref().map(|s| s.url.as_str()),
+            Some("https://u:p@vpn.example.com/subscription")
+        );
+        assert!(candidate.subscription.unwrap().last_fetched_at.is_none());
+    }
+
+    #[test]
+    fn candidate_without_subscription_url_has_no_table() {
+        let config: EndpointConfig = toml::from_str("hostname = \"h\"\n").unwrap();
+        let candidate = candidate_from_endpoint_config(&config);
+        assert!(candidate.subscription.is_none());
+    }
+
+    #[test]
+    fn candidate_from_endpoint_config_maps_name() {
+        let config: EndpointConfig = toml::from_str("name = \"Example VPN\"\n").unwrap();
+        let candidate = candidate_from_endpoint_config(&config);
+        assert_eq!(candidate.name.as_deref(), Some("Example VPN"));
+    }
+
+    #[test]
+    fn completeness_matches_cpp_build_endpoint() {
+        let mut endpoint = trusttunnel_settings::Endpoint::default();
+        assert!(!is_complete(&endpoint));
+        endpoint.hostname = "h".to_string();
+        endpoint.addresses = vec!["1.2.3.4:443".to_string()];
+        endpoint.username = "u".to_string();
+        endpoint.password = "p".to_string();
+        assert!(is_complete(&endpoint));
+        endpoint.addresses = vec!["".to_string()];
+        assert!(!is_complete(&endpoint));
+    }
+
+    #[test]
+    fn bare_url_candidate_is_subscription_only() {
+        let candidate = candidate_from_subscription_url("https://u:p@h/s".to_string());
+        assert!(!is_complete(&candidate));
+        assert_eq!(
+            candidate.subscription.as_ref().map(|s| s.url.as_str()),
+            Some("https://u:p@h/s")
+        );
     }
 }

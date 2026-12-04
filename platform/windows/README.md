@@ -1,6 +1,6 @@
 # TrustTunnel Windows VPN Adapter
 
-Easy wrapper for the TrustTunnel VPN API — essentially `trusttunnel_client` as a library with two operations: `start` (takes TOML config) and `stop`.
+Easy wrapper for the TrustTunnel VPN API — essentially `trusttunnel_client` as a library: `start` (takes TOML config), `stop`, and the subscription fetch-and-apply operation `trusttunnel_fetch_and_apply_subscription()`, which performs the same flow as `trusttunnel_client --refresh`.
 
 **Runtime requirements:**
 
@@ -53,7 +53,7 @@ Note: packages built locally are **unsigned**.
 
 ```text
 trusttunnel-client-windows-1.1.3-x86_64/
-├── include/trusttunnel/  # trusttunnel.h, trusttunnel_service.h, trusttunnel_deeplink.h
+├── include/trusttunnel/  # trusttunnel.h, trusttunnel_service.h, trusttunnel_deeplink.h, trusttunnel_subscription.h
 ├── include/vpn/          # platform.h
 ├── lib/                  # trusttunnel.lib + CMake config
 ├── bin/                  # trusttunnel.dll, trusttunnel_service.exe, trusttunnel_service_installer.exe, wintun.dll
