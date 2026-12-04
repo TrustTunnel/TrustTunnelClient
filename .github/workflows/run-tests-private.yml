@@ -287,3 +287,17 @@ jobs:
           cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.peak 2>/dev/null || true
           cat /sys/fs/cgroup/memory.events 2>/dev/null || true
 
+  install-script:
+    name: Install script
+    if: github.repository == 'AdGuardSoftwareLimited/trusttunnel-client'
+    permissions:
+      contents: read
+    runs-on: [team-libs]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Test install script preparation
+        run: |
+          sh -n scripts/install.sh
+          scripts/prepare_install_script_test.sh

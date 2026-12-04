@@ -303,3 +303,9 @@ test-live: build_live_tests
 ## Run the Rust unit tests of the trusttunnel workspace.
 test-rust:
 	cargo test --workspace --manifest-path $(TRUSTTUNNEL_RUST_DIR)/Cargo.toml
+
+.PHONY: test-install-script
+## Test the install script syntax and version substitution.
+test-install-script:
+	sh -n scripts/install.sh
+	scripts/prepare_install_script_test.sh

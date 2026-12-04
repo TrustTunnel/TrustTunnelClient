@@ -41,7 +41,7 @@ See [README.md](README.md) for full product details and
 | `platform/windows/` | Windows adapter (C++/CMake) |
 | `platform/testapp/` | Flutter test application for platform adapters |
 | `third-party/` | Vendored dependencies: lwip, pcap_savefile, wintun |
-| `scripts/` | Build helpers, Conan export, version increment, git hooks |
+| `scripts/` | Build helpers, Conan export, version increment, install script version update, git hooks |
 | `cmake/` | CMake modules: unit test helper, Conan bootstrapping/provider |
 | `integration-tests/` | Docker-based integration test harness |
 | `conan/` | Conan user settings and build profiles |
@@ -85,6 +85,7 @@ CI run means the same configuration built locally.
 | `make test-cpp` | Build libs → build test targets → run `ctest` |
 | `make test-rust` | `cargo test` on the `trusttunnel/` Rust workspace |
 | `make test-live` | Build and run the live (network-dependent) tests |
+| `make test-install-script` | Test the install script syntax and version substitution |
 | `make lint` | Run all linters (`lint-md` + `lint-rust` + `lint-cpp`) |
 | `make lint-cpp` | `clang-format` check + `clangd-tidy` |
 | `make clang-format` | Explicit `clang-format` check only |
