@@ -24,18 +24,23 @@ TEST(Http2UpstreamTest, SkippedOnWindows) {
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstring>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <thread>
+
+#include <openssl/ssl.h>
 
 #include <gtest/gtest.h>
 
 #include "common/logger.h"
 #include "common/socket_address.h"
 #include "http2_upstream.h"
+#include "net/network_manager.h"
 #include "vpn/event_loop.h"
 #include "vpn/internal/vpn_client.h"
 #include "vpn/utils.h"
@@ -215,6 +220,57 @@ TEST_F(Http2UpstreamTest, IdleEndpointClose) {
 
     EXPECT_EQ(this->last_server_event, SERVER_EVENT_SESSION_CLOSED)
             << "an idle endpoint EOF was not handled by the upstream";
+}
+
+// Counts every SSL object that BoringSSL frees. BoringSSL calls `free_func` for each SSL object
+// that has ex data, and `make_ssl()` always sets ex data.
+static std::atomic<int> g_ssl_frees{0};
+
+static void count_ssl_free(void *, void *, CRYPTO_EX_DATA *, int, long, void *) {
+    g_ssl_frees.fetch_add(1);
+}
+
+static void failing_protect_handler(void *, vpn_client::Event what, void *data) {
+    if (what == vpn_client::EVENT_PROTECT_SOCKET) {
+        ((SocketProtectEvent *) data)->result = -1;
+    }
+}
+
+// `tcp_socket_connect()` takes the SSL object only when it succeeds, so `open_session()` must
+// free the object itself when the connect fails at once.
+TEST_F(Http2UpstreamTest, FreesSslWhenConnectFailsAtOnce) {
+    static const int EX_INDEX = SSL_get_ex_new_index(0, nullptr, nullptr, nullptr, count_ssl_free);
+    ASSERT_GE(EX_INDEX, 0);
+
+    DeclPtr<VpnNetworkManager, &vpn_network_manager_destroy> network_manager{vpn_network_manager_get()};
+    ASSERT_NE(network_manager, nullptr);
+    this->vpn->parameters.network_manager = network_manager.get();
+    // Protection fails before a packet is sent, so the connect fails synchronously.
+    this->vpn->parameters.handler = {failing_protect_handler, nullptr};
+    SocketAddress endpoint_address("192.0.2.1", 443); // RFC 5737 documentation address
+    this->vpn->upstream_config.endpoint->address = *endpoint_address.c_storage();
+    this->vpn->upstream_config.endpoint->name = strdup("test.invalid");
+
+    struct Context {
+        Http2UpstreamTest *self;
+        bool opened;
+        int frees_before;
+        int frees_after;
+    } ctx{this, true, 0, 0};
+    bool dispatched = vpn_event_loop_dispatch_sync(
+            this->ev_loop.get(),
+            [](void *arg) {
+                auto *ctx = (Context *) arg;
+                ctx->frees_before = g_ssl_frees.load();
+                ServerUpstream *upstream = ctx->self->upstream.get();
+                ctx->opened = upstream->open_session(std::nullopt);
+                ctx->frees_after = g_ssl_frees.load();
+            },
+            &ctx);
+    ASSERT_TRUE(dispatched);
+
+    EXPECT_FALSE(ctx.opened);
+    EXPECT_EQ(ctx.frees_after - ctx.frees_before, 1) << "the SSL object of the failed connect was not freed";
 }
 
 #endif // _WIN32

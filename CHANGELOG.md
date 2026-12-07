@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Subscription URL support: the `[endpoint.subscription]` config table, subscription URL import in the setup wizard, `trusttunnel_client --refresh`, the `SIGHUP` config reload on Linux and macOS, the subscription URL round-trip in deep-links, and the subscription fetch API in the platform adapters.
+
 ### Changed
 
 - The library now uses 3 parallel HTTP/2 sessions with up to 8 connections on each by default (previously 8 sessions and 5 connections); `VpnEndpoint::http2_sessions_num` sets the maximum number of parallel HTTP/2 sessions with the endpoint (ignored for HTTP/3).
@@ -19,9 +21,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - Fixed a use-after-free in the macOS DNS settings manager: a `SystemConfiguration` callback that was already scheduled could run after the manager was destroyed.
+- A TLS ClientHello split across two TLS records (for example by the anti-DPI "Split TLS record in the middle of SNI" mode) is now reassembled before parsing, so the SNI scanner finds the domain instead of giving up.
 - Fixed the HTTP/3 handoff discarding server datagrams as coming from anunknown path, which prevented the QUIC handshake from completing after a valid Retry.
 - TCP early ACK for exclusions (`VpnSettings::exclusions_tcp_early_ack_enabled`) now applies to IPv4 destinations only. Before, a connection to an IPv6 destination got a successful connect result and then stalled if the endpoint had no IPv6, so the application did not fall back to IPv4.
 - A connection no longer stalls if the library moves it to another upstream after it reads the first data (for example, after the TLS ClientHello) and that upstream reports an error. Now the client side of the connection is closed.
+- The HTTP/2 upstream no longer leaks an SSL object when the connection to the endpoint fails at once.
 
 ### Security
 

@@ -29,6 +29,7 @@ set(SOURCE_FILES
         src/connection_info.cpp
         src/auto_network_monitor.cpp
         src/persistent_ring_buffer.cpp
+        src/subscription_refresh.cpp
         )
 
 add_library(vpnlibs_trusttunnel EXCLUDE_FROM_ALL ${SOURCE_FILES})
@@ -241,6 +242,8 @@ endif ()
 message("Rust target triple: ${RUST_TARGET_TRIPLE}")
 
 set(DEEPLINK_FFI_LIBFILE "${RUST_WORKSPACE_TARGET_DIR}/${TARGET_SUBDIR}/${DEEPLINK_FFI_LIBNAME}")
+set(SUBSCRIPTION_FFI_STATICLIB_NAME ${CMAKE_STATIC_LIBRARY_PREFIX}trusttunnel_subscription_ffi${CMAKE_STATIC_LIBRARY_SUFFIX})
+set(SUBSCRIPTION_FFI_LIBFILE "${RUST_WORKSPACE_TARGET_DIR}/${TARGET_SUBDIR}/${SUBSCRIPTION_FFI_STATICLIB_NAME}")
 set(CLIENT_FFI_STATICLIB_NAME ${CMAKE_STATIC_LIBRARY_PREFIX}trusttunnel_client_ffi${CMAKE_STATIC_LIBRARY_SUFFIX})
 set(CLIENT_FFI_LIBFILE "${RUST_WORKSPACE_TARGET_DIR}/${TARGET_SUBDIR}/${CLIENT_FFI_STATICLIB_NAME}")
 
@@ -256,9 +259,10 @@ if (ANDROID)
             cargo ${CARGO_TARGET}
             ${CARGO_BUILD_TYPE}
             --package trusttunnel-deeplink-ffi
+            --package trusttunnel-subscription-ffi
             TEST_COMMAND ""
             INSTALL_COMMAND ""
-            BUILD_BYPRODUCTS ${DEEPLINK_FFI_LIBFILE}
+            BUILD_BYPRODUCTS ${DEEPLINK_FFI_LIBFILE} ${SUBSCRIPTION_FFI_LIBFILE}
             )
     set(DEEPLINK_FFI_BUILD_TARGET trusttunnel_rust)
 else ()
@@ -274,7 +278,7 @@ else ()
             --workspace
             TEST_COMMAND ""
             INSTALL_COMMAND ""
-            BUILD_BYPRODUCTS ${DEEPLINK_FFI_LIBFILE} ${CLIENT_FFI_LIBFILE}
+            BUILD_BYPRODUCTS ${DEEPLINK_FFI_LIBFILE} ${CLIENT_FFI_LIBFILE} ${SUBSCRIPTION_FFI_LIBFILE}
             )
     set(DEEPLINK_FFI_BUILD_TARGET trusttunnel_rust)
 endif ()
@@ -285,6 +289,17 @@ set_target_properties(trusttunnel_deeplink_ffi PROPERTIES
     INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/deeplink-ffi/include"
 )
 add_dependencies(trusttunnel_deeplink_ffi ${DEEPLINK_FFI_BUILD_TARGET})
+
+add_library(trusttunnel_subscription_ffi STATIC IMPORTED GLOBAL)
+set_target_properties(trusttunnel_subscription_ffi PROPERTIES
+    IMPORTED_LOCATION "${SUBSCRIPTION_FFI_LIBFILE}"
+    INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/subscription-ffi/include"
+)
+if (WIN32)
+    target_link_libraries(trusttunnel_subscription_ffi INTERFACE Bcrypt)
+endif ()
+add_dependencies(trusttunnel_subscription_ffi ${DEEPLINK_FFI_BUILD_TARGET})
+target_link_libraries(vpnlibs_trusttunnel trusttunnel_subscription_ffi)
 
 if (NOT ANDROID)
     add_library(trusttunnel_client_ffi STATIC IMPORTED GLOBAL)
