@@ -562,6 +562,10 @@ static struct bufferevent *create_bufferevent(TcpSocket *sock, const SocketAddre
             log_sock(sock, err, "Failed to protect socket: {}", event.result);
             goto fail;
         }
+        if (!bind_ipv6_source_address(fd, dst.c_sockaddr())) {
+            log_sock(sock, err, "Failed to bind the source address for {}", dst.str());
+            goto fail;
+        }
     }
 
     if (0 != set_nodelay(fd)) {

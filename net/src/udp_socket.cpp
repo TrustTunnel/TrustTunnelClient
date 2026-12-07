@@ -8,6 +8,7 @@
 #include <event2/util.h>
 
 #include "common/logger.h"
+#include "net/utils.h"
 
 static ag::Logger g_logger{"UDP_SOCKET"};
 
@@ -124,6 +125,10 @@ static UdpSocket *udp_socket_create_inner(const UdpSocketParameters *parameters,
             parameters->handler.func(parameters->handler.arg, UDP_SOCKET_EVENT_PROTECT, &protect_event);
             if (protect_event.result != 0) {
                 log_sock(sock, err, "Failed to protect socket");
+                goto fail;
+            }
+            if (!bind_ipv6_source_address(fd, peer->c_sockaddr())) {
+                log_sock(sock, err, "Failed to bind the source address for {}", peer->str());
                 goto fail;
             }
         }

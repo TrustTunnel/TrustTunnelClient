@@ -35,6 +35,25 @@ struct SocketProtectEvent {
     int result;           // FILLED BY HANDLER: operation result (0 in case of success)
 };
 
+/**
+ * Binds the socket to a source address of the physical interface when the
+ * application has bound the socket to that interface only.
+ *
+ * On Linux an IPv6 socket bound to a device can still get a source address that
+ * belongs to another interface, when the device has no address of a scope that
+ * suits the peer. The tunnel's address is such an address, so the library's own
+ * connections (to the endpoint, to DNS servers) left the physical interface
+ * with the tunnel's address as the source and did not work.
+ *
+ * Does nothing for IPv4, for a socket that already has a source address, and on
+ * platforms that bind the source address themselves.
+ *
+ * @param fd   Socket, before `connect`.
+ * @param peer Destination address.
+ * @return false when the socket must not be used.
+ */
+bool bind_ipv6_source_address(evutil_socket_t fd, const sockaddr *peer);
+
 struct CertVerifyCtx {
     X509 *cert = nullptr;
     STACK_OF(X509) *chain = nullptr;

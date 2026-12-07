@@ -18,6 +18,7 @@
 #ifndef _WIN32
 #include <ifaddrs.h>
 #include <net/if.h>
+#include <netinet/in.h>
 #include <resolv.h>
 #else
 #include "vpn/platform.h" // Unbreak build
@@ -41,7 +42,9 @@
 #include "common/utils.h"
 #include "net/http_header.h"
 #include "net/http_session.h"
+#include "net/network_manager.h"
 #include "net/tls_client_random_auth_key.h"
+#include "net/utils.h"
 #include "vpn/platform.h"
 #include "vpn/utils.h"
 
@@ -360,6 +363,93 @@ std::vector<uint32_t> collect_operable_network_interfaces() {
     return {ifs.begin(), ifs.end()};
 }
 #endif // ifdef __MACH__
+
+#if defined(__linux__) && !defined(__ANDROID__)
+
+/**
+ * Rates an address as a source address for the peer.
+ * @return -1 when the address cannot be used.
+ */
+static int ipv6_source_preference(const in6_addr &address, const in6_addr &peer) {
+    if (IN6_IS_ADDR_UNSPECIFIED(&address) || IN6_IS_ADDR_LOOPBACK(&address) || IN6_IS_ADDR_MULTICAST(&address)) {
+        return -1;
+    }
+    if (IN6_IS_ADDR_LINKLOCAL(&address)) {
+        return IN6_IS_ADDR_LINKLOCAL(&peer) ? 3 : -1;
+    }
+    if (IN6_IS_ADDR_LINKLOCAL(&peer)) {
+        return 1;
+    }
+    // A ULA or a global unicast address suits any globally reachable peer.
+    // The deprecated site-local range is the only other usable option.
+    return IN6_IS_ADDR_SITELOCAL(&address) ? 2 : 3;
+}
+
+#endif // defined(__linux__) && !defined(__ANDROID__)
+
+bool bind_ipv6_source_address(evutil_socket_t fd, const sockaddr *peer) {
+#if defined(__linux__) && !defined(__ANDROID__)
+    if (peer == nullptr || peer->sa_family != AF_INET6) {
+        return true;
+    }
+
+    // Keep the source address that the application has already chosen.
+    sockaddr_storage bound{};
+    socklen_t bound_len = static_cast<socklen_t>(sizeof(bound));
+    if (0 == getsockname(fd, reinterpret_cast<sockaddr *>(&bound), &bound_len) && bound.ss_family == AF_INET6
+            && !IN6_IS_ADDR_UNSPECIFIED(&reinterpret_cast<const sockaddr_in6 *>(&bound)->sin6_addr)) {
+        return true;
+    }
+
+    if (!vpn_network_manager_get_tunnel_active()) {
+        return true;
+    }
+
+    const uint32_t if_index = vpn_network_manager_get_outbound_interface();
+    if (0 == if_index) {
+        // The physical interface is not known yet; keep the system choice.
+        return true;
+    }
+
+    ifaddrs *addrs = nullptr;
+    if (0 != getifaddrs(&addrs)) {
+        return true;
+    }
+
+    const auto *peer_address = &reinterpret_cast<const sockaddr_in6 *>(peer)->sin6_addr;
+    int best_preference = -1;
+    sockaddr_in6 best{};
+    for (ifaddrs *it = addrs; it != nullptr; it = it->ifa_next) {
+        if (it->ifa_addr == nullptr || it->ifa_addr->sa_family != AF_INET6) {
+            continue;
+        }
+        if (if_nametoindex(it->ifa_name) != if_index) {
+            continue;
+        }
+        const auto *candidate = reinterpret_cast<const sockaddr_in6 *>(it->ifa_addr);
+        int preference = ipv6_source_preference(candidate->sin6_addr, *peer_address);
+        if (preference > best_preference) {
+            best_preference = preference;
+            best = *candidate;
+        }
+    }
+    freeifaddrs(addrs);
+
+    if (best_preference < 0) {
+        return false;
+    }
+
+    best.sin6_port = 0;
+    if (IN6_IS_ADDR_LINKLOCAL(&best.sin6_addr)) {
+        best.sin6_scope_id = if_index;
+    }
+    return 0 == bind(fd, reinterpret_cast<const sockaddr *>(&best), static_cast<socklen_t>(sizeof(best)));
+#else
+    (void) fd;
+    (void) peer;
+    return true;
+#endif
+}
 
 #ifdef _WIN32
 
