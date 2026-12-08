@@ -396,8 +396,8 @@ bool bind_ipv6_source_address(evutil_socket_t fd, const sockaddr *peer) {
     // Keep the source address that the application has already chosen.
     sockaddr_storage bound{};
     socklen_t bound_len = static_cast<socklen_t>(sizeof(bound));
-    if (0 == getsockname(fd, reinterpret_cast<sockaddr *>(&bound), &bound_len) && bound.ss_family == AF_INET6
-            && !IN6_IS_ADDR_UNSPECIFIED(&reinterpret_cast<const sockaddr_in6 *>(&bound)->sin6_addr)) {
+    if (0 == getsockname(fd, (sockaddr *) &bound, &bound_len) && bound.ss_family == AF_INET6
+            && !IN6_IS_ADDR_UNSPECIFIED(&(const sockaddr_in6 *) &bound->sin6_addr)) {
         return true;
     }
 
@@ -416,7 +416,7 @@ bool bind_ipv6_source_address(evutil_socket_t fd, const sockaddr *peer) {
         return true;
     }
 
-    const auto *peer_address = &reinterpret_cast<const sockaddr_in6 *>(peer)->sin6_addr;
+    const auto *peer_address = &(const sockaddr_in6 *) peer->sin6_addr;
     int best_preference = -1;
     sockaddr_in6 best{};
     for (ifaddrs *it = addrs; it != nullptr; it = it->ifa_next) {
@@ -426,7 +426,7 @@ bool bind_ipv6_source_address(evutil_socket_t fd, const sockaddr *peer) {
         if (if_nametoindex(it->ifa_name) != if_index) {
             continue;
         }
-        const auto *candidate = reinterpret_cast<const sockaddr_in6 *>(it->ifa_addr);
+        const auto *candidate = (const sockaddr_in6 *) it->ifa_addr;
         int preference = ipv6_source_preference(candidate->sin6_addr, *peer_address);
         if (preference > best_preference) {
             best_preference = preference;
@@ -443,7 +443,7 @@ bool bind_ipv6_source_address(evutil_socket_t fd, const sockaddr *peer) {
     if (IN6_IS_ADDR_LINKLOCAL(&best.sin6_addr)) {
         best.sin6_scope_id = if_index;
     }
-    return 0 == bind(fd, reinterpret_cast<const sockaddr *>(&best), static_cast<socklen_t>(sizeof(best)));
+    return 0 == bind(fd, (const sockaddr *) &best, static_cast<socklen_t>(sizeof(best)));
 #else
     (void) fd;
     (void) peer;
