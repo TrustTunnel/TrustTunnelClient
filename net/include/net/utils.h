@@ -49,6 +49,20 @@ struct SocketProtectEvent {
  */
 int ipv6_source_preference(const in6_addr &address, const in6_addr &peer);
 
+#ifndef _WIN32
+/**
+ * Rates an address of an interface as a source address for a destination.
+ *
+ * @param interface_flags The `ifa_flags` value of `getifaddrs()`. It carries the
+ *                        interface state (`IFF_*`), not the address state
+ *                        (`IFA_F_*`).
+ * @param address         Candidate source address.
+ * @param peer            Destination address.
+ * @return -1 when the address cannot be used, otherwise the preference.
+ */
+int ipv6_source_candidate_preference(unsigned int interface_flags, const in6_addr &address, const in6_addr &peer);
+#endif
+
 /**
  * Binds an IPv6 socket to a source address of the outbound interface.
  *

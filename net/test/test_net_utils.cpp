@@ -1,5 +1,9 @@
 #include <gtest/gtest.h>
 
+#ifndef _WIN32
+#include <net/if.h>
+#endif
+
 #include <cstdint>
 #include <event2/util.h>
 #include <list>
@@ -373,3 +377,22 @@ TEST(NetUtils, Ipv6SourcePreference) {
         EXPECT_EQ(-1, ag::ipv6_source_preference(address, link_local));
     }
 }
+
+#ifndef _WIN32
+TEST(NetUtils, Ipv6SourceCandidatePreference) {
+    const in6_addr global = parse_ipv6("2001:db8::1");
+    const in6_addr link_local = parse_ipv6("fe80::1");
+
+    // `getifaddrs()` reports the interface flags here. An oper-up interface has
+    // IFF_RUNNING set, and it must not exclude the address: the value shares a
+    // bit with IFA_F_TENTATIVE, which does not belong to this field.
+    EXPECT_GT(ag::ipv6_source_candidate_preference(IFF_UP | IFF_RUNNING, global, global), 0);
+    EXPECT_GT(ag::ipv6_source_candidate_preference(IFF_UP | IFF_RUNNING, link_local, link_local), 0);
+
+    // A down interface provides no source address.
+    EXPECT_EQ(-1, ag::ipv6_source_candidate_preference(IFF_RUNNING, global, global));
+
+    // The ranking applies on top of the interface state.
+    EXPECT_EQ(-1, ag::ipv6_source_candidate_preference(IFF_UP, link_local, global));
+}
+#endif // _WIN32

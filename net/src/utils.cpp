@@ -21,9 +21,6 @@
 #include <net/if.h>
 #include <netinet/in.h>
 #include <resolv.h>
-#if defined(__linux__) && !defined(__ANDROID__)
-#include <linux/if_addr.h>
-#endif
 #else
 #include "vpn/platform.h" // Unbreak build
 #define WIN32_LEAN_AND_MEAN
@@ -368,14 +365,6 @@ std::vector<uint32_t> collect_operable_network_interfaces() {
 }
 #endif // ifdef __MACH__
 
-#if defined(__linux__) && !defined(__ANDROID__)
-
-// An address that is still being verified, that failed verification, or that is
-// deprecated cannot be a source address of a new connection.
-constexpr unsigned int UNUSABLE_ADDRESS_FLAGS = IFA_F_TENTATIVE | IFA_F_DADFAILED | IFA_F_DEPRECATED;
-
-#endif // defined(__linux__) && !defined(__ANDROID__)
-
 #ifndef IN6_IS_ADDR_UNIQUE_LOCAL
 static bool IN6_IS_ADDR_UNIQUE_LOCAL(const in6_addr *address) {
     // NOLINTNEXTLINE(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
@@ -391,7 +380,8 @@ int ipv6_source_preference(const in6_addr &address, const in6_addr &peer) {
         return IN6_IS_ADDR_LINKLOCAL(&peer) ? 4 : -1;
     }
     if (IN6_IS_ADDR_LINKLOCAL(&peer)) {
-        // A routed address can still reach a link-local peer through a router.
+        // Routers never forward fe80::/10, so a routed address is only a
+        // fallback and is not expected to work for a link-local destination.
         return 1;
     }
     if (IN6_IS_ADDR_SITELOCAL(&address)) {
@@ -401,6 +391,15 @@ int ipv6_source_preference(const in6_addr &address, const in6_addr &peer) {
     // ::/0 precedence 40 and fc00::/7 precedence 3.
     return IN6_IS_ADDR_UNIQUE_LOCAL(&address) ? 3 : 4;
 }
+
+#ifndef _WIN32
+int ipv6_source_candidate_preference(unsigned int interface_flags, const in6_addr &address, const in6_addr &peer) {
+    if (0 == (interface_flags & IFF_UP)) {
+        return -1;
+    }
+    return ipv6_source_preference(address, peer);
+}
+#endif
 
 bool bind_ipv6_source_address(evutil_socket_t fd, const sockaddr *peer) {
 #if defined(__linux__) && !defined(__ANDROID__)
@@ -442,11 +441,8 @@ bool bind_ipv6_source_address(evutil_socket_t fd, const sockaddr *peer) {
         if (if_nametoindex(it->ifa_name) != if_index) {
             continue;
         }
-        if (0 == (it->ifa_flags & IFF_UP) || 0 != (it->ifa_flags & UNUSABLE_ADDRESS_FLAGS)) {
-            continue;
-        }
         const auto *candidate = (const sockaddr_in6 *) it->ifa_addr;
-        int preference = ipv6_source_preference(candidate->sin6_addr, *peer_address);
+        int preference = ipv6_source_candidate_preference(it->ifa_flags, candidate->sin6_addr, *peer_address);
         if (preference > best_preference) {
             best_preference = preference;
             best = *candidate;
