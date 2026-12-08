@@ -37,48 +37,27 @@ struct SocketProtectEvent {
 
 /**
  * Rates an IPv6 address as a source address for a destination.
- *
- * A globally routable address ranks above a unique local one, which ranks above
- * the deprecated site-local range; a link-local address is usable for a
- * link-local destination only.
- *
- * @param address Candidate source address.
- * @param peer    Destination address.
- * @return -1 when the address cannot be used, otherwise the preference; a
- *         higher value is a better source address.
+ * A global address ranks above a unique local one, which ranks above the
+ * deprecated site-local range. A link-local address suits a link-local
+ * destination only.
+ * @return -1 when the address cannot be used, otherwise the preference.
  */
 int ipv6_source_preference(const in6_addr &address, const in6_addr &peer);
 
 #ifndef _WIN32
 /**
- * Rates an address of an interface as a source address for a destination.
- *
- * @param interface_flags The `ifa_flags` value of `getifaddrs()`. It carries the
- *                        interface state (`IFF_*`), not the address state
- *                        (`IFA_F_*`).
- * @param address         Candidate source address.
- * @param peer            Destination address.
- * @return -1 when the address cannot be used, otherwise the preference.
+ * Rates an address of `getifaddrs()` as a source address for a destination.
+ * @param interface_flags `ifa_flags`, which carries the interface state
+ * (`IFF_*`), not the address state (`IFA_F_*`).
  */
 int ipv6_source_candidate_preference(unsigned int interface_flags, const in6_addr &address, const in6_addr &peer);
 #endif
 
 /**
  * Binds an IPv6 socket to a source address of the outbound interface.
- *
- * On Linux a socket bound to a device with `SO_BINDTODEVICE` can still get a
- * source address that belongs to another interface, when that device has no
- * address of a scope that suits the peer. The tunnel's address is such an
- * address, so the library's own connections (to the endpoint, to DNS servers)
- * left the physical interface with the tunnel's address as the source and did
- * not work.
- *
- * The function acts when the peer is IPv6, the tunnel is active, the outbound
- * interface is known, and the socket has no source address yet. It is a no-op
- * on platforms without the described problem: Windows binds a source address
- * itself, Apple restricts the interface with `IPV6_BOUND_IF`, and Android
- * protects the socket with `VpnService.protect`.
- *
+ * Acts when the peer is IPv6, the tunnel is active, the outbound interface is
+ * known, and the socket has no source address yet. Does nothing on platforms
+ * that do not have the problem.
  * @param fd   Socket, before `connect`.
  * @param peer Destination address.
  * @return false when the socket must not be used.

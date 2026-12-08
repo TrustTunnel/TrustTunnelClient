@@ -401,6 +401,14 @@ int ipv6_source_candidate_preference(unsigned int interface_flags, const in6_add
 }
 #endif
 
+// A socket bound to a device with `SO_BINDTODEVICE` can still get a source
+// address that belongs to another interface, when that device has no address of
+// a scope that suits the peer. The tunnel's address is such an address, so the
+// library's own connections (to the endpoint, to DNS servers) left the physical
+// interface with the tunnel's address as the source and did not work.
+// Windows binds a source address itself, Apple restricts the interface with
+// `IPV6_BOUND_IF`, and Android protects the socket with `VpnService.protect`,
+// so the function is a no-op there.
 bool bind_ipv6_source_address(evutil_socket_t fd, const sockaddr *peer) {
 #if defined(__linux__) && !defined(__ANDROID__)
     if (peer == nullptr || peer->sa_family != AF_INET6) {
