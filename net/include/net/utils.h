@@ -36,17 +36,34 @@ struct SocketProtectEvent {
 };
 
 /**
- * Binds the socket to a source address of the physical interface when the
- * application has bound the socket to that interface only.
+ * Rates an IPv6 address as a source address for a destination.
  *
- * On Linux an IPv6 socket bound to a device can still get a source address that
- * belongs to another interface, when the device has no address of a scope that
- * suits the peer. The tunnel's address is such an address, so the library's own
- * connections (to the endpoint, to DNS servers) left the physical interface
- * with the tunnel's address as the source and did not work.
+ * A globally routable address ranks above a unique local one, which ranks above
+ * the deprecated site-local range; a link-local address is usable for a
+ * link-local destination only.
  *
- * Does nothing for IPv4, for a socket that already has a source address, and on
- * platforms that bind the source address themselves.
+ * @param address Candidate source address.
+ * @param peer    Destination address.
+ * @return -1 when the address cannot be used, otherwise the preference; a
+ *         higher value is a better source address.
+ */
+int ipv6_source_preference(const in6_addr &address, const in6_addr &peer);
+
+/**
+ * Binds an IPv6 socket to a source address of the outbound interface.
+ *
+ * On Linux a socket bound to a device with `SO_BINDTODEVICE` can still get a
+ * source address that belongs to another interface, when that device has no
+ * address of a scope that suits the peer. The tunnel's address is such an
+ * address, so the library's own connections (to the endpoint, to DNS servers)
+ * left the physical interface with the tunnel's address as the source and did
+ * not work.
+ *
+ * The function acts when the peer is IPv6, the tunnel is active, the outbound
+ * interface is known, and the socket has no source address yet. It is a no-op
+ * on platforms without the described problem: Windows binds a source address
+ * itself, Apple restricts the interface with `IPV6_BOUND_IF`, and Android
+ * protects the socket with `VpnService.protect`.
  *
  * @param fd   Socket, before `connect`.
  * @param peer Destination address.

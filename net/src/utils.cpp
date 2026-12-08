@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cctype>
+#include <cerrno>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -20,6 +21,9 @@
 #include <net/if.h>
 #include <netinet/in.h>
 #include <resolv.h>
+#if defined(__linux__) && !defined(__ANDROID__)
+#include <linux/if_addr.h>
+#endif
 #else
 #include "vpn/platform.h" // Unbreak build
 #define WIN32_LEAN_AND_MEAN
@@ -366,26 +370,37 @@ std::vector<uint32_t> collect_operable_network_interfaces() {
 
 #if defined(__linux__) && !defined(__ANDROID__)
 
-/**
- * Rates an address as a source address for the peer.
- * @return -1 when the address cannot be used.
- */
-static int ipv6_source_preference(const in6_addr &address, const in6_addr &peer) {
+// An address that is still being verified, that failed verification, or that is
+// deprecated cannot be a source address of a new connection.
+constexpr unsigned int UNUSABLE_ADDRESS_FLAGS = IFA_F_TENTATIVE | IFA_F_DADFAILED | IFA_F_DEPRECATED;
+
+#endif // defined(__linux__) && !defined(__ANDROID__)
+
+#ifndef IN6_IS_ADDR_UNIQUE_LOCAL
+static bool IN6_IS_ADDR_UNIQUE_LOCAL(const in6_addr *address) {
+    // NOLINTNEXTLINE(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
+    return (address->s6_addr[0] & 0xfe) == 0xfc;
+}
+#endif
+
+int ipv6_source_preference(const in6_addr &address, const in6_addr &peer) {
     if (IN6_IS_ADDR_UNSPECIFIED(&address) || IN6_IS_ADDR_LOOPBACK(&address) || IN6_IS_ADDR_MULTICAST(&address)) {
         return -1;
     }
     if (IN6_IS_ADDR_LINKLOCAL(&address)) {
-        return IN6_IS_ADDR_LINKLOCAL(&peer) ? 3 : -1;
+        return IN6_IS_ADDR_LINKLOCAL(&peer) ? 4 : -1;
     }
     if (IN6_IS_ADDR_LINKLOCAL(&peer)) {
+        // A routed address can still reach a link-local peer through a router.
         return 1;
     }
-    // A ULA or a global unicast address suits any globally reachable peer.
-    // The deprecated site-local range is the only other usable option.
-    return IN6_IS_ADDR_SITELOCAL(&address) ? 2 : 3;
+    if (IN6_IS_ADDR_SITELOCAL(&address)) {
+        return 2;
+    }
+    // A globally routable address wins over a unique local one: RFC 6724 gives
+    // ::/0 precedence 40 and fc00::/7 precedence 3.
+    return IN6_IS_ADDR_UNIQUE_LOCAL(&address) ? 3 : 4;
 }
-
-#endif // defined(__linux__) && !defined(__ANDROID__)
 
 bool bind_ipv6_source_address(evutil_socket_t fd, const sockaddr *peer) {
 #if defined(__linux__) && !defined(__ANDROID__)
@@ -413,6 +428,7 @@ bool bind_ipv6_source_address(evutil_socket_t fd, const sockaddr *peer) {
 
     ifaddrs *addrs = nullptr;
     if (0 != getifaddrs(&addrs)) {
+        warnlog(g_logger, "getifaddrs() failed: {}", strerror(errno));
         return true;
     }
 
@@ -426,6 +442,9 @@ bool bind_ipv6_source_address(evutil_socket_t fd, const sockaddr *peer) {
         if (if_nametoindex(it->ifa_name) != if_index) {
             continue;
         }
+        if (0 == (it->ifa_flags & IFF_UP) || 0 != (it->ifa_flags & UNUSABLE_ADDRESS_FLAGS)) {
+            continue;
+        }
         const auto *candidate = (const sockaddr_in6 *) it->ifa_addr;
         int preference = ipv6_source_preference(candidate->sin6_addr, *peer_address);
         if (preference > best_preference) {
@@ -436,6 +455,7 @@ bool bind_ipv6_source_address(evutil_socket_t fd, const sockaddr *peer) {
     freeifaddrs(addrs);
 
     if (best_preference < 0) {
+        dbglog(g_logger, "No usable IPv6 source address on the interface with index {}", if_index);
         return false;
     }
 
@@ -443,7 +463,11 @@ bool bind_ipv6_source_address(evutil_socket_t fd, const sockaddr *peer) {
     if (IN6_IS_ADDR_LINKLOCAL(&best.sin6_addr)) {
         best.sin6_scope_id = if_index;
     }
-    return 0 == bind(fd, (const sockaddr *) &best, static_cast<socklen_t>(sizeof(best)));
+    if (0 != bind(fd, (const sockaddr *) &best, static_cast<socklen_t>(sizeof(best)))) {
+        warnlog(g_logger, "Failed to bind the source address: {} ({})", strerror(errno), errno);
+        return false;
+    }
+    return true;
 #else
     (void) fd;
     (void) peer;

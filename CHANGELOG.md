@@ -25,7 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - TCP early ACK for exclusions (`VpnSettings::exclusions_tcp_early_ack_enabled`) now applies to IPv4 destinations only. Before, a connection to an IPv6 destination got a successful connect result and then stalled if the endpoint had no IPv6, so the application did not fall back to IPv4.
 - A connection no longer stalls if the library moves it to another upstream after it reads the first data (for example, after the TLS ClientHello) and that upstream reports an error. Now the client side of the connection is closed.
 - The HTTP/2 upstream no longer leaks an SSL object when the connection to the endpoint fails at once.
-- Fixed the source address of the library's own IPv6 connections. When the physical interface had no global IPv6 address, such a connection left the interface with the tunnel's address as the source and stalled until the connect timeout.
+- Fixed the source address of the library's own IPv6 connections on Linux. When the physical interface had no global IPv6 address, such a connection left the interface with the tunnel's address as the source and stalled until the connect timeout.
 
 ### Security
 

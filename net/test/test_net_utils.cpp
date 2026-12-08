@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <event2/util.h>
 #include <list>
 #include <string>
 #include <utility>
@@ -342,4 +343,33 @@ std::list<std::vector<uint8_t>> prepare_quic_initials_ngtcp2(const char *sni) {
         }
     }
     return initials;
+}
+
+static in6_addr parse_ipv6(const char *text) {
+    in6_addr address{};
+    EXPECT_EQ(1, evutil_inet_pton(AF_INET6, text, &address)) << text;
+    return address;
+}
+
+TEST(NetUtils, Ipv6SourcePreference) {
+    const in6_addr global = parse_ipv6("2001:db8::1");
+    const in6_addr unique_local = parse_ipv6("fd00::1");
+    const in6_addr site_local = parse_ipv6("fec0::1");
+    const in6_addr link_local = parse_ipv6("fe80::1");
+
+    // A globally reachable peer prefers a globally routable source address.
+    EXPECT_GT(ag::ipv6_source_preference(global, global), ag::ipv6_source_preference(unique_local, global));
+    EXPECT_GT(ag::ipv6_source_preference(unique_local, global), ag::ipv6_source_preference(site_local, global));
+    EXPECT_GT(ag::ipv6_source_preference(site_local, global), 0);
+    EXPECT_EQ(-1, ag::ipv6_source_preference(link_local, global));
+
+    // A link-local peer prefers a link-local source address.
+    EXPECT_GT(ag::ipv6_source_preference(link_local, link_local), ag::ipv6_source_preference(global, link_local));
+    EXPECT_GT(ag::ipv6_source_preference(global, link_local), 0);
+
+    // These addresses cannot be a source address at all.
+    for (const in6_addr &address : {parse_ipv6("::"), parse_ipv6("::1"), parse_ipv6("ff02::1")}) {
+        EXPECT_EQ(-1, ag::ipv6_source_preference(address, global));
+        EXPECT_EQ(-1, ag::ipv6_source_preference(address, link_local));
+    }
 }
