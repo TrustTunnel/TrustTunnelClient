@@ -397,7 +397,7 @@ bool bind_ipv6_source_address(evutil_socket_t fd, const sockaddr *peer) {
     sockaddr_storage bound{};
     socklen_t bound_len = static_cast<socklen_t>(sizeof(bound));
     if (0 == getsockname(fd, (sockaddr *) &bound, &bound_len) && bound.ss_family == AF_INET6
-            && !IN6_IS_ADDR_UNSPECIFIED(&(const sockaddr_in6 *) &bound->sin6_addr)) {
+            && !IN6_IS_ADDR_UNSPECIFIED(&((const sockaddr_in6 *) &bound)->sin6_addr)) {
         return true;
     }
 
@@ -416,7 +416,7 @@ bool bind_ipv6_source_address(evutil_socket_t fd, const sockaddr *peer) {
         return true;
     }
 
-    const auto *peer_address = &(const sockaddr_in6 *) peer->sin6_addr;
+    const auto *peer_address = &((const sockaddr_in6 *) peer)->sin6_addr;
     int best_preference = -1;
     sockaddr_in6 best{};
     for (ifaddrs *it = addrs; it != nullptr; it = it->ifa_next) {
