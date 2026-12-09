@@ -16,9 +16,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- Fixed the Linux console client link failure because the C code of Rust dependencies was compiled with UBSan checks.
-
 ### Security
+
+## [1.3.2-rc.2] - 2026-12-09
+
+### Fixed
+
+- Fixed the Linux console client link failure because the C code of Rust dependencies was compiled with UBSan checks.
 
 ## [1.3.2-rc.1] - 2026-12-09
 
@@ -581,7 +585,8 @@ For this purpose, new event `VPN_EVENT_CONNECTION_INFO` was introduced in `VpnEv
 
 - VpnLibs is now open-source.
 
-[Unreleased]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.2-rc.1...HEAD
+[Unreleased]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.2-rc.2...HEAD
+[1.3.2-rc.2]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.2-rc.1...v1.3.2-rc.2
 [1.3.2-rc.1]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.0...v1.3.2-rc.1
 [1.3.0]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.0-rc.4...v1.3.0
 [1.3.0-rc.4]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.0-rc.3...v1.3.0-rc.4
