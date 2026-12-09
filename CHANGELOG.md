@@ -8,15 +8,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+### Changed
+
+### Deprecated
+
+### Removed
+
+### Fixed
+
+### Security
+
+## [1.3.2-rc.1] - 2026-12-09
+
+### Added
+
 - Subscription URL support: the `[endpoint.subscription]` config table, subscription URL import in the setup wizard, `trusttunnel_client --refresh`, the `SIGHUP` config reload on Linux and macOS, the subscription URL round-trip in deep-links, and the subscription fetch API in the platform adapters.
 
 ### Changed
 
 - The library now uses 3 parallel HTTP/2 sessions with up to 8 connections on each by default (previously 8 sessions and 5 connections); `VpnEndpoint::http2_sessions_num` sets the maximum number of parallel HTTP/2 sessions with the endpoint (ignored for HTTP/3).
-
-### Deprecated
-
-### Removed
 
 ### Fixed
 
@@ -26,8 +36,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - TCP early ACK for exclusions (`VpnSettings::exclusions_tcp_early_ack_enabled`) now applies to IPv4 destinations only. Before, a connection to an IPv6 destination got a successful connect result and then stalled if the endpoint had no IPv6, so the application did not fall back to IPv4.
 - A connection no longer stalls if the library moves it to another upstream after it reads the first data (for example, after the TLS ClientHello) and that upstream reports an error. Now the client side of the connection is closed.
 - The HTTP/2 upstream no longer leaks an SSL object when the connection to the endpoint fails at once.
-
-### Security
 
 ## [1.3.0] - 2026-11-19
 
@@ -571,7 +579,8 @@ For this purpose, new event `VPN_EVENT_CONNECTION_INFO` was introduced in `VpnEv
 
 - VpnLibs is now open-source.
 
-[Unreleased]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.2-rc.1...HEAD
+[1.3.2-rc.1]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.0...v1.3.2-rc.1
 [1.3.0]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.0-rc.4...v1.3.0
 [1.3.0-rc.4]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.0-rc.3...v1.3.0-rc.4
 [1.3.0-rc.3]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.0-rc.2...v1.3.0-rc.3
