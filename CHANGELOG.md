@@ -16,6 +16,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Fixed the Linux console client link failure because the C code of Rust dependencies was compiled with UBSan checks.
+
 ### Security
 
 ## [1.3.2-rc.1] - 2026-12-09
