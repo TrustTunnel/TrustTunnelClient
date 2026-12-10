@@ -2,6 +2,8 @@
 
 Easy wrapper for the TrustTunnel VPN API — essentially `trusttunnel_client` as a library: `start` (takes TOML config), `stop`, and the subscription fetch-and-apply operation `trusttunnel_fetch_and_apply_subscription()`, which performs the same flow as `trusttunnel_client --refresh`.
 
+`trusttunnel_fetch_and_apply_subscription()` reports a failure through an opaque `trusttunnel_subscription_error` out-parameter. `trusttunnel_get_subscription_error_code()` borrows its stable machine-readable code (see [Subscription error codes](../README.md#subscription-error-codes)) and `trusttunnel_get_subscription_error_message()` borrows a human-readable diagnostic that never contains the subscription URL or credentials. Both strings stay valid until the caller frees the error with `trusttunnel_free_subscription_error()`.
+
 **Runtime requirements:**
 
 - `wintun.dll` (matching architecture) must be in the DLL search path
