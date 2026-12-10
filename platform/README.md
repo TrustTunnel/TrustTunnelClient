@@ -25,3 +25,22 @@ Adapters pass the same TOML configuration as the CLI client, so the TLS ClientHe
 The `chrome` and `chrome_canary` profiles track the current browser release, so their ClientHello changes between client releases and a fingerprint is only valid for the release that ships it. `boringssl` is meant for debugging: it does not impersonate a browser, so it stands out to fingerprinting middleboxes.
 
 Adapters that surface this setting to users should use the values above verbatim and pass them through unchanged; an unknown value makes `build_config()` reject the whole configuration.
+
+## Subscription error codes
+
+When a subscription fetch fails, every adapter reports the same stable machine-readable code together with a diagnostic message. Branch on the code; the message keeps the exact cause (for example, the HTTP status) for logs and never contains the subscription URL or credentials. On any failure, the configuration passed in is left unchanged.
+
+| Code | Meaning | Retrying helps |
+| --- | --- | --- |
+| `no_subscription` | The endpoint has no `[endpoint.subscription]` URL | No |
+| `invalid_url` | The subscription URL is not `https` or cannot be parsed | No |
+| `invalid_credentials` | The server rejected the credentials embedded in the subscription URL (HTTP 401) | No |
+| `subscription_disabled` | The subscription is disabled on the server (HTTP 403) | No |
+| `server_error` | The server answered with a status the subscription protocol does not define, or redirected to a non-`https` or too deep target | No |
+| `network_error` | The server could not be reached, the TLS handshake failed, or the server failed temporarily (HTTP 5xx) | Yes |
+| `invalid_document` | The response is not a valid subscription document: not JSON, missing a required field, or larger than 1 MiB | No |
+| `unsupported_version` | The document has a newer version than this client supports; the user should upgrade the app | No |
+| `invalid_config` | The endpoint configuration passed in cannot be parsed, or its pinned certificate is invalid | No |
+| `internal_error` | A bug in the calling code, such as an invalid argument | No |
+
+The set is a closed contract: adding or renaming a code is a breaking change for every adapter.
