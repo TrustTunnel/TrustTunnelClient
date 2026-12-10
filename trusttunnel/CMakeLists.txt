@@ -233,6 +233,12 @@ if (CMAKE_SYSTEM_NAME MATCHES "Linux")
             # zig cannot parse. CRATE_CC_NO_DEFAULTS drops the flags cc-rs adds
             # on its own and leaves the wrapper's target in place.
             set(CARGO_ENV_CC_NO_DEFAULTS "CRATE_CC_NO_DEFAULTS=1")
+
+            # CRATE_CC_NO_DEFAULTS also drops cc-rs' `-O` flag. Without one, zig
+            # compiles C code (ring's BoringSSL) in its Debug mode with UBSan checks.
+            if (NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+                set(CARGO_ENV_CFLAGS "CFLAGS_${RUST_TARGET_TRIPLE}=-O3")
+            endif ()
         endif ()
     elseif (CMAKE_CROSSCOMPILING)
         message(WARNING "Unexpected compiler, the Rust client FFI won't be cross-compiled")
@@ -272,7 +278,7 @@ else ()
             UPDATE_COMMAND ""
             PATCH_COMMAND ""
             CONFIGURE_COMMAND ""
-            BUILD_COMMAND ${CMAKE_COMMAND} -E env CARGO_BUILD_TARGET_DIR=${RUST_WORKSPACE_TARGET_DIR} TT_CLIENT_VERSION=${TT_CLIENT_VERSION_FULL} ${CARGO_ENV_CC} "${CARGO_ENV_RUSTFLAGS}" ${CARGO_ENV_CC_NO_DEFAULTS}
+            BUILD_COMMAND ${CMAKE_COMMAND} -E env CARGO_BUILD_TARGET_DIR=${RUST_WORKSPACE_TARGET_DIR} TT_CLIENT_VERSION=${TT_CLIENT_VERSION_FULL} ${CARGO_ENV_CC} "${CARGO_ENV_RUSTFLAGS}" ${CARGO_ENV_CC_NO_DEFAULTS} ${CARGO_ENV_CFLAGS}
             cargo ${CARGO_CHANNEL} build ${CARGO_EXTRA_ARGS}
             --manifest-path=<SOURCE_DIR>/Cargo.toml ${CARGO_BUILD_TYPE} ${CARGO_TARGET}
             --workspace
