@@ -20,6 +20,19 @@ abstract class NativeVpnInterface {
 
   void stop();
 
+  /// Fetch the subscription document from the URL in the `[endpoint.subscription]`
+  /// table of the given `[endpoint]` TOML fragment and return the updated
+  /// fragment. Blocks for the duration of the request.
+  ///
+  /// Throws a `PlatformException` whose `code` is a stable machine-readable
+  /// failure code and whose `message` is a human-readable diagnostic. The code
+  /// is one of `no_subscription`, `invalid_url`, `invalid_credentials`,
+  /// `subscription_disabled`, `server_error`, `network_error`,
+  /// `invalid_document`, `unsupported_version`, `invalid_config`, or
+  /// `internal_error`; the message never contains the
+  /// subscription URL or credentials.
+  String fetchAndApplySubscription(String endpointToml);
+
   /// Export log files from the VPN process(es).
   ///
   /// Returns a list of absolute paths to snapshot files in a temporary

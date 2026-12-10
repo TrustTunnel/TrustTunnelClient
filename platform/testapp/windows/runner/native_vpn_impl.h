@@ -17,6 +17,7 @@ public:
 
     std::optional<FlutterError> Start(const std::string &config) override;
     std::optional<FlutterError> Stop() override;
+    ErrorOr<std::string> FetchAndApplySubscription(const std::string &endpoint_toml) override;
     ErrorOr<flutter::EncodableList> ExportLogs() override;
     std::optional<FlutterError> ClearLogs() override;
 

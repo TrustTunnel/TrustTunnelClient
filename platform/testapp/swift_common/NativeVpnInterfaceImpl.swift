@@ -1,4 +1,5 @@
 import TrustTunnelClient
+import VpnClientFramework
 import Foundation
 
 class NativeVpnInterfaceImpl : NativeVpnInterface {
@@ -24,6 +25,14 @@ class NativeVpnInterfaceImpl : NativeVpnInterface {
     }
     func stop() throws {
         self.vpnManager.stop()
+    }
+    func fetchAndApplySubscription(endpointToml: String) throws -> String {
+        do {
+            return try TrustTunnelSubscription.fetchAndApply(endpointToml)
+        } catch let error as NSError {
+            let code = error.userInfo[TrustTunnelSubscriptionErrorCodeKey] as? String ?? "internal_error"
+            throw PigeonError(code: code, message: error.localizedDescription, details: nil)
+        }
     }
     func exportLogs() throws -> [String] {
         return vpnManager.exportLogs()

@@ -106,6 +106,45 @@ class NativeVpnInterface {
     }
   }
 
+  /// Fetch the subscription document from the URL in the `[endpoint.subscription]`
+  /// table of the given `[endpoint]` TOML fragment and return the updated
+  /// fragment. Blocks for the duration of the request.
+  ///
+  /// Throws a `PlatformException` whose `code` is a stable machine-readable
+  /// failure code and whose `message` is a human-readable diagnostic. The code
+  /// is one of `no_subscription`, `invalid_url`, `invalid_credentials`,
+  /// `subscription_disabled`, `server_error`, `network_error`,
+  /// `invalid_document`, `unsupported_version`, `invalid_config`, or
+  /// `internal_error`; the message never contains the
+  /// subscription URL or credentials.
+  Future<String> fetchAndApplySubscription(String endpointToml) async {
+    final String pigeonVar_channelName = 'dev.flutter.pigeon.com_adguard_testapp.NativeVpnInterface.fetchAndApplySubscription$pigeonVar_messageChannelSuffix';
+    final BasicMessageChannel<Object?> pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[endpointToml]);
+    final List<Object?>? pigeonVar_replyList =
+        await pigeonVar_sendFuture as List<Object?>?;
+    if (pigeonVar_replyList == null) {
+      throw _createConnectionError(pigeonVar_channelName);
+    } else if (pigeonVar_replyList.length > 1) {
+      throw PlatformException(
+        code: pigeonVar_replyList[0]! as String,
+        message: pigeonVar_replyList[1] as String?,
+        details: pigeonVar_replyList[2],
+      );
+    } else if (pigeonVar_replyList[0] == null) {
+      throw PlatformException(
+        code: 'null-error',
+        message: 'Host platform returned null value for non-null return value.',
+      );
+    } else {
+      return (pigeonVar_replyList[0] as String?)!;
+    }
+  }
+
   /// Export log files from the VPN process(es).
   ///
   /// Returns a list of absolute paths to snapshot files in a temporary

@@ -63,15 +63,27 @@ interface NativeVpnInterface {
   fun start(config: String)
   fun stop()
   /**
+   * Fetch the subscription document from the URL in the `[endpoint.subscription]`
+   * table of the given `[endpoint]` TOML fragment and return the updated
+   * fragment. Blocks for the duration of the request.
+   *
+   * Throws a `PlatformException` whose `code` is a stable machine-readable
+   * failure code and whose `message` is a human-readable diagnostic. The code
+   * is one of `no_subscription`, `invalid_url`, `invalid_credentials`,
+   * `subscription_disabled`, `server_error`, `network_error`,
+   * `invalid_document`, `unsupported_version`, `invalid_config`, or
+   * `internal_error`; the message never contains the
+   * subscription URL or credentials.
+   */
+  fun fetchAndApplySubscription(endpointToml: String): String
+  /**
    * Export log files from the VPN process(es).
    *
    * Returns a list of absolute paths to snapshot files in a temporary
    * directory. The caller is responsible for cleaning up these files.
    */
   fun exportLogs(): List<String>
-  /**
-   * Clear all log files from the VPN process(es).
-   */
+  /** Clear all log files from the VPN process(es). */
   fun clearLogs()
 
   companion object {
@@ -108,6 +120,23 @@ interface NativeVpnInterface {
             val wrapped: List<Any?> = try {
               api.stop()
               listOf(null)
+            } catch (exception: Throwable) {
+              NativeCommunicationPigeonUtils.wrapError(exception)
+            }
+            reply.reply(wrapped)
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.com_adguard_testapp.NativeVpnInterface.fetchAndApplySubscription$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val endpointTomlArg = args[0] as String
+            val wrapped: List<Any?> = try {
+              listOf(api.fetchAndApplySubscription(endpointTomlArg))
             } catch (exception: Throwable) {
               NativeCommunicationPigeonUtils.wrapError(exception)
             }
