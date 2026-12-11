@@ -108,7 +108,15 @@ bool VpnController::start(TrustTunnelConfig &&config, bool fall_into_recovery) {
     vpn_post_quantum_group_set_enabled(config.post_quantum_group_enabled);
 
     m_client = std::make_unique<TrustTunnelClient>(std::move(config), make_client_callbacks(protect_sockets));
-    m_monitor = std::make_unique<AutoNetworkMonitor>(m_client.get(), std::move(bound_if));
+    m_monitor = std::make_unique<AutoNetworkMonitor>(
+            [this](VpnNetworkState state) {
+                // Runs on the monitor thread; serialize it with the caller thread.
+                std::lock_guard lock(m_client_mutex);
+                if (m_client) {
+                    m_client->notify_network_change(state);
+                }
+            },
+            std::move(bound_if));
     if (!m_monitor->start()) {
         errlog(g_logger, "Failed to start network monitor");
         stop();
