@@ -153,7 +153,7 @@ fn build_endpoint(template: Option<&Endpoint>) -> Option<Endpoint> {
     if x.subscription.is_some() {
         match subscription::fetch_and_apply(&mut x) {
             Ok(()) => {}
-            Err(error) if is_complete(&x) => {
+            Err(error) if x.validate().is_ok() => {
                 eprintln!(
                     "WARNING: Could not fetch the subscription; the exported parameters may be stale ({error})"
                 );
@@ -534,15 +534,6 @@ fn candidate_from_subscription_url(url: String) -> Endpoint {
     }
 }
 
-/// Check that the fields required to connect are all non-empty
-fn is_complete(endpoint: &Endpoint) -> bool {
-    !endpoint.hostname.is_empty()
-        && !endpoint.addresses.is_empty()
-        && endpoint.addresses.iter().all(|a| !a.is_empty())
-        && !endpoint.username.is_empty()
-        && !endpoint.password.is_empty()
-}
-
 #[derive(Debug)]
 struct Cert {
     common_name: String,
@@ -900,22 +891,22 @@ subscription_url = "https://u:p@vpn.example.com/subscription"
     }
 
     #[test]
-    fn completeness_matches_cpp_build_endpoint() {
+    fn validate_requires_the_connect_fields() {
         let mut endpoint = trusttunnel_settings::Endpoint::default();
-        assert!(!is_complete(&endpoint));
+        assert!(endpoint.validate().is_err());
         endpoint.hostname = "h".to_string();
         endpoint.addresses = vec!["1.2.3.4:443".to_string()];
         endpoint.username = "u".to_string();
         endpoint.password = "p".to_string();
-        assert!(is_complete(&endpoint));
+        assert_eq!(endpoint.validate(), Ok(()));
         endpoint.addresses = vec!["".to_string()];
-        assert!(!is_complete(&endpoint));
+        assert!(endpoint.validate().is_err());
     }
 
     #[test]
     fn bare_url_candidate_is_subscription_only() {
         let candidate = candidate_from_subscription_url("https://u:p@h/s".to_string());
-        assert!(!is_complete(&candidate));
+        assert!(candidate.validate().is_err());
         assert_eq!(
             candidate.subscription.as_ref().map(|s| s.url.as_str()),
             Some("https://u:p@h/s")

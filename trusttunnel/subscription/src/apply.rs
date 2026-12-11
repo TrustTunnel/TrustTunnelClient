@@ -34,6 +34,11 @@ fn apply_endpoint_at(
         subscription.last_fetched_at = Some(now());
     }
 
+    // The connect-time fields come from the document, so a gap here is its defect.
+    endpoint.validate().map_err(|reason| {
+        SubscriptionError::InvalidDocument(format!("refreshed endpoint: {reason}"))
+    })?;
+
     let document = apply_endpoint_to_document(document, &endpoint)
         .map_err(|e| SubscriptionError::Other(format!("Failed to compose endpoint: {e}")))?;
     Ok(document.to_string())
@@ -49,6 +54,11 @@ fn utc_now_rfc3339() -> String {
 mod tests {
     use super::*;
     use crate::{extract_endpoint, replace_endpoint};
+
+    #[derive(serde::Deserialize)]
+    struct EndpointWrapper {
+        endpoint: trusttunnel_settings::Endpoint,
+    }
 
     const ENDPOINT: &str = r#"
 [endpoint]
@@ -177,6 +187,11 @@ url = "https://u:p@old.example.com/subscription"
         );
         let err = apply_endpoint_at(&endpoint, &body(), &fixed_now).unwrap_err();
         assert_eq!(err.to_string(), "No subscription URL configured.");
+
+        // An empty hint is a missing subscription, not a parse error.
+        let err = apply_endpoint_at("[endpoint]\n", &body(), &fixed_now).unwrap_err();
+        assert_eq!(err.to_string(), "No subscription URL configured.");
+        assert_eq!(err.code(), "no_subscription");
     }
 
     #[test]
@@ -188,13 +203,54 @@ url = "https://u:p@old.example.com/subscription"
     }
 
     #[test]
-    fn incomplete_endpoint_fails_as_parse_error() {
+    fn applies_to_a_fragment_with_only_the_subscription_url() {
         let endpoint = "[endpoint]\n[endpoint.subscription]\nurl = \"https://u:p@h/s\"\n";
-        let err = apply_endpoint_at(endpoint, &body(), &fixed_now).unwrap_err();
+        let outcome = apply_endpoint_at(endpoint, &body(), &fixed_now).unwrap();
+        let doc: toml_edit::Document = outcome.parse().unwrap();
+        assert_eq!(
+            doc["endpoint"]["hostname"].as_str(),
+            Some("new.example.com")
+        );
+        assert_eq!(
+            doc["endpoint"]["addresses"]
+                .as_array()
+                .unwrap()
+                .get(0)
+                .and_then(|item| item.as_str()),
+            Some("5.6.7.8:443")
+        );
+        assert_eq!(doc["endpoint"]["username"].as_str(), Some("bob"));
+        assert_eq!(doc["endpoint"]["password"].as_str(), Some("hunter2"));
+        assert_eq!(
+            doc["endpoint"]["subscription"]["last_fetched_at"].as_str(),
+            Some("2026-07-28T12:00:00Z")
+        );
+        let refreshed: trusttunnel_settings::Endpoint = toml::from_str::<EndpointWrapper>(&outcome)
+            .map(|wrapper| wrapper.endpoint)
+            .unwrap();
+        assert_eq!(refreshed.validate(), Ok(()), "unexpected: {outcome}");
+    }
+
+    #[test]
+    fn applies_when_the_endpoint_table_is_implicit() {
+        let endpoint = "[endpoint.subscription]\nurl = \"https://u:p@h/s\"\n";
+        let outcome = apply_endpoint_at(endpoint, &body(), &fixed_now).unwrap();
+        let doc: toml_edit::Document = outcome.parse().unwrap();
+        assert_eq!(
+            doc["endpoint"]["hostname"].as_str(),
+            Some("new.example.com")
+        );
+        assert_eq!(doc["endpoint"]["username"].as_str(), Some("bob"));
+    }
+
+    #[test]
+    fn a_malformed_endpoint_fragment_is_still_a_parse_error() {
+        let err = apply_endpoint_at("[endpoint\n", &body(), &fixed_now).unwrap_err();
         assert!(
             err.to_string().contains("Failed to parse endpoint"),
             "unexpected: {err}"
         );
+        assert_eq!(err.code(), "invalid_config");
     }
 
     #[test]

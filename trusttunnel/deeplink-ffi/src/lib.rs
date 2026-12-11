@@ -385,6 +385,68 @@ mod tests {
     }
 
     #[test]
+    fn test_ffi_encode_subscription_only_endpoint() {
+        // A subscription URL makes the static parameters an optional fallback.
+        let endpoint_toml = "\
+[endpoint]\n\
+\n\
+[endpoint.subscription]\n\
+url = \"https://u:p@vpn.example.com/subscription\"\n";
+        let input = CString::new(endpoint_toml).unwrap();
+        let mut error: *mut DeepLinkError = std::ptr::null_mut();
+
+        let uri_ptr = encode(input.as_ptr(), &mut error);
+        assert!(
+            !uri_ptr.is_null(),
+            "A subscription-only endpoint must encode"
+        );
+        assert!(error.is_null(), "No error should be set on success");
+
+        let uri = unsafe { CStr::from_ptr(uri_ptr) }
+            .to_str()
+            .unwrap()
+            .to_string();
+        string_free(uri_ptr);
+        let decoded = trusttunnel_deeplink::decode(&uri).unwrap();
+        assert_eq!(
+            decoded.subscription_url.as_deref(),
+            Some("https://u:p@vpn.example.com/subscription")
+        );
+        assert!(decoded.hostname.unwrap_or_default().is_empty());
+    }
+
+    #[test]
+    fn test_ffi_encode_requires_a_complete_endpoint_without_a_subscription() {
+        // Without a subscription URL the static parameters are all required.
+        let endpoint_toml = "\
+[endpoint]\n\
+hostname = \"vpn.example.com\"\n\
+addresses = [\"1.2.3.4:443\"]\n\
+username = \"alice\"\n";
+        let input = CString::new(endpoint_toml).unwrap();
+        let mut error: *mut DeepLinkError = std::ptr::null_mut();
+
+        let ptr = encode(input.as_ptr(), &mut error);
+        assert!(
+            ptr.is_null(),
+            "An endpoint without a subscription must be complete"
+        );
+        assert!(
+            !error.is_null(),
+            "Should set error for an incomplete endpoint"
+        );
+        let message = unsafe { CStr::from_ptr(trusttunnel_deeplink_error_message(&*error)) }
+            .to_str()
+            .unwrap()
+            .to_string();
+        error_free(error);
+        assert!(
+            message.contains("password"),
+            "Error must name the missing field, got: {message}"
+        );
+    }
+
+    #[test]
     fn test_ffi_encode_roundtrip() {
         let endpoint_toml = "\
 [endpoint]\n\
