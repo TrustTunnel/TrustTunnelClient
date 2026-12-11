@@ -32,17 +32,17 @@ class VpnLibsConan(ConanFile):
     exports_sources = patch_files
 
     def requirements(self):
-        self.requires("dns-libs/2.11.0-1-g8be3dd64@adguard/oss", transitive_headers=True)
-        self.requires("native_libs_common/8.2.2@adguard/oss", transitive_headers=True)
+        self.requires("dns-libs/2.11.1-2-g5154bcdb@adguard/oss", transitive_headers=True)
+        self.requires("native_libs_common/8.2.3@adguard/oss", transitive_headers=True)
 
-        self.requires("brotli/1.1.0", transitive_headers=True)
+        self.requires("brotli/1.2.1", transitive_headers=True)
         self.requires("cxxopts/3.1.1", transitive_headers=True)
         self.requires("http_parser/2.9.4", transitive_headers=True)
         self.requires("klib/2021-04-06@adguard/oss", transitive_headers=True)
         self.requires("ldns/2021-03-29@adguard/oss", transitive_headers=True)
         self.requires("libevent/2.1.11@adguard/oss", transitive_headers=True)
         self.requires("magic_enum/0.9.5", transitive_headers=True)
-        self.requires("nghttp2/1.56.0@adguard/oss", transitive_headers=True)
+        self.requires("nghttp2/1.71.0@adguard/oss", transitive_headers=True)
         self.requires("nlohmann_json/3.12.0")
         self.requires("tomlplusplus/3.3.0")
         self.requires("zlib/1.3.1", transitive_headers=True)

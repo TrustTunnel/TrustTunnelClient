@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `nghttp2` is updated from `1.56.0` to `1.71.0`, which fixes CVE-2024-28182 (HTTP/2 CONTINUATION flood).
 - The subscription fetch API in the platform adapters now reports a stable machine-readable failure code (see [Subscription error codes](platform/README.md#subscription-error-codes)) alongside the diagnostic, instead of collapsing every failure into `null`; the platform adapters surface the code through their subscription fetch APIs. The subscription fetch APIs for all platform adapters changed incompatibly. Subscription-only `[endpoint.subscription]` configurations are now accepted by `--refresh`, deep-link export and the setup wizard.
 
 ### Deprecated
@@ -19,6 +20,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 ### Security
+
+- Updated the bundled Brotli to 1.2.1 to fix a memory-safety vulnerability.
 
 ## [1.3.2-rc.2] - 2026-12-09
 
