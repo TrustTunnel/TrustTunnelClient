@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 
 #include "net/os_tunnel.h"
@@ -60,6 +61,8 @@ private:
     VpnCallbacks make_client_callbacks(bool protect_sockets);
 
     Callbacks m_callbacks;
+    /// Serializes every call into `m_client`
+    std::mutex m_client_mutex;
     std::unique_ptr<TrustTunnelClient> m_client;
     std::unique_ptr<AutoNetworkMonitor> m_monitor;
 };

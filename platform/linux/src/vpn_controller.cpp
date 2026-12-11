@@ -112,16 +112,19 @@ bool VpnController::start(TrustTunnelConfig &&config, bool fall_into_recovery) {
         return false;
     }
 
-    if (auto res = m_client->set_system_dns()) {
-        errlog(g_logger, "Failed to set system DNS: {}", res->str());
-        stop();
-        return false;
+    bool connected = false;
+    {
+        std::lock_guard lock(m_client_mutex);
+        if (auto res = m_client->set_system_dns()) {
+            errlog(g_logger, "Failed to set system DNS: {}", res->str());
+        } else if (auto res = m_client->connect(TrustTunnelClient::AutoSetup{},
+                           TrustTunnelClient::ConnectOptions{.fall_into_recovery = fall_into_recovery})) {
+            errlog(g_logger, "Failed to connect: {}", res->str());
+        } else {
+            connected = true;
+        }
     }
-
-    auto res = m_client->connect(TrustTunnelClient::AutoSetup{},
-            TrustTunnelClient::ConnectOptions{.fall_into_recovery = fall_into_recovery});
-    if (res) {
-        errlog(g_logger, "Failed to connect: {}", res->str());
+    if (!connected) {
         stop();
         return false;
     }
@@ -135,9 +138,12 @@ void VpnController::stop() {
         if (m_monitor) {
             m_monitor->stop();
         }
-        if (m_client) {
-            // Must happen before the client is destroyed: the destructor does not stop the VPN
-            m_client->disconnect();
+        {
+            std::lock_guard lock(m_client_mutex);
+            if (m_client) {
+                // Must happen before the client is destroyed: the destructor does not stop the VPN
+                m_client->disconnect();
+            }
         }
         // Release the monitor first, then the client, mirroring the teardown order in start()
         m_monitor.reset();
