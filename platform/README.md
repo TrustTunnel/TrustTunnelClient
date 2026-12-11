@@ -41,6 +41,6 @@ When a subscription fetch fails, every adapter reports the same stable machine-r
 | `invalid_document` | The response is not a valid subscription document: not JSON, missing a required field, or larger than 1 MiB | No |
 | `unsupported_version` | The document has a newer version than this client supports; the user should upgrade the app | No |
 | `invalid_config` | The endpoint configuration passed in cannot be parsed, or its pinned certificate is invalid | No |
-| `internal_error` | A bug in the calling code, such as an invalid argument | No |
+| `internal_error` | An unexpected internal error, such as an invalid argument or a filesystem write failure | No |
 
 The set is a closed contract: adding or renaming a code is a breaking change for every adapter.

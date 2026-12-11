@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- The subscription fetch API in the platform adapters now reports a stable machine-readable failure code (see [Subscription error codes](platform/README.md#subscription-error-codes)) alongside the diagnostic, instead of collapsing every failure into `null`: Android throws `SubscriptionException`, Apple sets an `NSError` through the new `error:` parameter, and Windows returns a `trusttunnel_subscription_error` through the new `out_error` parameter.
+- The subscription fetch API in the platform adapters now reports a stable machine-readable failure code (see [Subscription error codes](platform/README.md#subscription-error-codes)) alongside the diagnostic, instead of collapsing every failure into `null`; the platform adapters surface the code through their subscription fetch APIs. Subscription-only `[endpoint.subscription]` configurations are now accepted by `--refresh`, deep-link export and the setup wizard.
 
 ### Deprecated
 

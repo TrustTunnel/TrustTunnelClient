@@ -19,7 +19,7 @@ struct FfiError {
 }
 
 impl FfiError {
-    /// An error caused by a bad call rather than by the subscription itself.
+    /// An unexpected internal error rather than a defined subscription failure.
     fn internal(message: impl Into<String>) -> Self {
         FfiError {
             code: "internal_error",
