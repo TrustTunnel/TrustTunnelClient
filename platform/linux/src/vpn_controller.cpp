@@ -65,11 +65,14 @@ VpnCallbacks VpnController::make_client_callbacks(bool protect_sockets) {
     // Binding sockets to the outbound interface only makes sense when a TUN device is managed; in SOCKS
     // mode it would add an unexpected SO_BINDTODEVICE to every outgoing socket.
     return VpnCallbacks{
-            .protect_handler = protect_sockets
-                    ? std::function<void(SocketProtectEvent *)>{[this](SocketProtectEvent *event) {
-                          protect_socket(event);
-                      }}
-                    : std::function<void(SocketProtectEvent *)>{},
+            .protect_handler =
+                    [this, protect_sockets](SocketProtectEvent *event) {
+                        if (protect_sockets) {
+                            protect_socket(event);
+                        } else {
+                            event->result = 0;
+                        }
+                    },
             .verify_handler =
                     [this](VpnVerifyCertificateEvent *event) {
                         verify_certificate(event);
