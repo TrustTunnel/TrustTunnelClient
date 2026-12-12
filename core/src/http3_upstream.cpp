@@ -26,6 +26,7 @@
 // The details (QUIC error code, `input()` error) are logged where they are known.
 static constexpr char QUIC_CONNECTION_CLOSED_MSG[] = "QUIC connection closed with error";
 static constexpr char H3_INPUT_ERROR_MSG[] = "Failed to process incoming QUIC data";
+static constexpr char QUIC_UDP_READ_FAILURE_MSG[] = "QUIC UDP read failure";
 
 using namespace std::chrono;
 using namespace ag;
@@ -69,7 +70,8 @@ bool Http3Upstream::TcpConnection::has_unread_data() const {
 Http3Upstream::Http3Upstream(int id, const VpnUpstreamProtocolConfig &protocol_config)
         : ServerUpstream(id, protocol_config)
         , m_udp_mux({this, mux_send_connect_request_callback, mux_send_data_callback, mux_consume_callback})
-        , m_icmp_mux({this, mux_send_connect_request_callback, mux_send_data_callback, mux_consume_callback}) {
+        , m_icmp_mux({this, mux_send_connect_request_callback, mux_send_data_callback, mux_consume_callback,
+                  mux_close_stream_callback}) {
 #if 0
     quiche_enable_debug_logging(
             [] (const char *line, void *) {
@@ -323,6 +325,7 @@ void Http3Upstream::close_session() {
     m_post_receive_task_id.reset();
     m_flush_error_task_id.reset();
     m_health_check_info.reset();
+    m_last_app_progress_steady_ms.reset();
     m_idle_timeout_at_ns.reset();
     m_close_on_idle_task_id.reset();
     m_state = H3US_IDLE;
@@ -416,7 +419,10 @@ ssize_t Http3Upstream::send(uint64_t id, const uint8_t *data, size_t length) {
     return (int) r;
 }
 
-void Http3Upstream::consume(uint64_t, size_t) {
+void Http3Upstream::consume(uint64_t, size_t length) {
+    if (length > 0) {
+        note_app_progress();
+    }
 }
 
 size_t Http3Upstream::available_to_send(uint64_t id) {
@@ -468,10 +474,9 @@ void Http3Upstream::update_flow_control(uint64_t id, TcpFlowCtrlInfo info) {
 }
 
 void Http3Upstream::do_health_check() {
-    m_health_check_info.reset(); // Forget about the current health check.
-
     // FIXME: AG-8909
     if (!m_h3_client || m_state != H3US_ESTABLISHED) {
+        cancel_health_check_impl(/*hard=*/true);
         log_upstream(this, warn, "No HTTP3 session");
         m_health_check_info = {
                 .stream_id = std::nullopt,
@@ -480,7 +485,10 @@ void Http3Upstream::do_health_check() {
                                 this,
                                 [](void *arg, TaskId) {
                                     auto *self = (Http3Upstream *) arg;
-                                    self->close_stream(*self->m_health_check_info->stream_id, H3_REQUEST_CANCELLED);
+                                    if (self->m_health_check_info.has_value()
+                                            && self->m_health_check_info->stream_id.has_value()) {
+                                        self->close_stream(*self->m_health_check_info->stream_id, H3_REQUEST_CANCELLED);
+                                    }
                                     self->m_health_check_info.reset();
                                     VpnError e = {VPN_EC_ERROR, "No HTTP3 session"};
                                     self->handler.func(self->handler.arg, SERVER_EVENT_HEALTH_CHECK_ERROR, &e);
@@ -491,6 +499,27 @@ void Http3Upstream::do_health_check() {
         return;
     }
 
+    // Probe only when delivered application data has gone stale. A QUIC ACK is not liveness.
+    {
+        std::optional<uint64_t> age_ms;
+        if (m_last_app_progress_steady_ms.has_value()) {
+            const auto now_ms = duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+            if (now_ms >= *m_last_app_progress_steady_ms) {
+                age_ms = uint64_t(now_ms - *m_last_app_progress_steady_ms);
+            }
+        }
+        const int64_t hc = std::max<int64_t>(1, this->vpn->upstream_config.health_check_timeout.count());
+        const int64_t ep = std::max<int64_t>(1, this->vpn->upstream_config.timeout.count());
+        const uint64_t max_age_ms = uint64_t(std::min(hc, ep));
+        if (age_ms.has_value() && *age_ms < max_age_ms) {
+            cancel_health_check_impl(/*hard=*/false);
+            log_upstream(this, dbg, "Health check: skipped (app progress {}ms ago)", *age_ms);
+            return;
+        }
+    }
+
+    cancel_health_check_impl(/*hard=*/true);
+
     auto [stream_id, is_retriable] = this->send_connect_request(&HEALTH_CHECK_HOST, "");
     if (stream_id.has_value()) {
         m_health_check_info = {
@@ -500,7 +529,10 @@ void Http3Upstream::do_health_check() {
                                 this,
                                 [](void *arg, TaskId) {
                                     auto *self = (Http3Upstream *) arg;
-                                    self->close_stream(*self->m_health_check_info->stream_id, H3_REQUEST_CANCELLED);
+                                    if (self->m_health_check_info.has_value()
+                                            && self->m_health_check_info->stream_id.has_value()) {
+                                        self->close_stream(*self->m_health_check_info->stream_id, H3_REQUEST_CANCELLED);
+                                    }
                                     self->m_health_check_info.reset();
                                     VpnError e = {VPN_EC_ERROR, "Health check has timed out"};
                                     self->handler.func(self->handler.arg, SERVER_EVENT_HEALTH_CHECK_ERROR, &e);
@@ -533,7 +565,6 @@ void Http3Upstream::do_health_check() {
                             this,
                             [](void *arg, TaskId) {
                                 auto *self = (Http3Upstream *) arg;
-                                self->close_stream(*self->m_health_check_info->stream_id, H3_REQUEST_CANCELLED);
                                 self->m_health_check_info.reset();
                                 VpnError e = {VPN_EC_ERROR, "Failed to send health check request"};
                                 self->handler.func(self->handler.arg, SERVER_EVENT_HEALTH_CHECK_ERROR, &e);
@@ -544,7 +575,24 @@ void Http3Upstream::do_health_check() {
 }
 
 void Http3Upstream::cancel_health_check() {
+    cancel_health_check_impl(/*hard=*/true);
+}
+
+void Http3Upstream::cancel_health_check_impl(bool hard) {
+    if (m_health_check_info.has_value() && m_health_check_info->stream_id.has_value()) {
+        close_stream(*m_health_check_info->stream_id, hard ? H3_REQUEST_CANCELLED : H3_NO_ERROR);
+    }
     m_health_check_info.reset();
+}
+
+void Http3Upstream::note_app_progress(bool soft_cancel_hc) {
+    if (!m_h3_client || m_state != H3US_ESTABLISHED) {
+        return;
+    }
+    m_last_app_progress_steady_ms = duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+    if (soft_cancel_hc && m_health_check_info.has_value()) {
+        cancel_health_check_impl(/*hard=*/false);
+    }
 }
 
 VpnConnectionStats Http3Upstream::get_connection_stats() const {
@@ -586,37 +634,37 @@ void Http3Upstream::socket_handler(void *arg, UdpSocketEvent what, void *data) {
         http::QuicNetworkPath path = make_network_path(upstream->m_local, upstream->m_peer);
 
         upstream->m_in_handler = true;
-        bool data_received = false;
-        std::string input_error;
-        for (size_t i = 0; i < READ_BUDGET; ++i) {
+        for (size_t i = 0; i < READ_BUDGET && !upstream->m_closed; ++i) {
             ssize_t r = udp_socket_recv(upstream->m_socket.get(), buf, sizeof(buf));
             if (r <= 0) {
-                if (int err = evutil_socket_geterror(udp_socket_get_fd(upstream->m_socket.get()));
-                        err != 0 && !AG_ERR_IS_EAGAIN(err)) {
-                    log_upstream(upstream, dbg, "Read error: {} ({})", evutil_socket_error_to_string(err), err);
+                // recv returns 0 for an empty datagram and leaves the previous error code in place.
+                if (r < 0) {
+                    if (int err = evutil_socket_geterror(udp_socket_get_fd(upstream->m_socket.get()));
+                            err != 0 && !AG_ERR_IS_EAGAIN(err)) {
+                        log_upstream(upstream, dbg, "Read error: {} ({})", evutil_socket_error_to_string(err), err);
+                        if (!upstream->m_closed) {
+                            upstream->m_closed = true;
+                            upstream->m_pending_session_error = VpnError{VPN_EC_ERROR, QUIC_UDP_READ_FAILURE_MSG};
+                        }
+                    }
                 }
                 break;
             }
             log_upstream(upstream, trace, "Read {} bytes from endpoint", r);
-            data_received = true;
+            // Keepalives and ACKs are not application liveness, so they do not cancel the probe.
             if (auto err = upstream->m_h3_client->input(path, {buf, (size_t) r}); err != nullptr) {
-                input_error = err->str();
-                log_upstream(upstream, info, "input() error: {}", input_error);
+                log_upstream(upstream, info, "input() error: {}", err->str());
+                if (!upstream->m_closed) {
+                    upstream->m_closed = true;
+                    upstream->m_pending_session_error = VpnError{VPN_EC_ERROR, H3_INPUT_ERROR_MSG};
+                }
                 break;
             }
         }
         upstream->m_in_handler = false;
 
-        // The health check response arrives from inside input(), so cancel only after the loop.
-        if (data_received) {
-            upstream->cancel_health_check();
-        }
-
         if (upstream->m_closed) {
             upstream->close_session_inner(std::exchange(upstream->m_pending_session_error, std::nullopt));
-        } else if (!input_error.empty()) {
-            // `input()` only reports the error, so nothing else tears down the dead QUIC connection.
-            upstream->close_session_inner(VpnError{VPN_EC_ERROR, H3_INPUT_ERROR_MSG});
         } else if (upstream->m_h3_client) {
             upstream->m_h3_client->flush();
             // Schedule post-receive work (retry_connect_requests, poll_connections)
@@ -730,12 +778,14 @@ void Http3Upstream::on_body(void *arg, uint64_t stream_id, Uint8View chunk) {
     if (self->m_udp_mux.get_stream_id() == stream_id) {
         self->m_udp_mux.process_read_event(chunk);
         self->m_h3_client->consume_stream(stream_id, chunk.size());
+        self->note_app_progress();
         return;
     }
 
     if (self->m_icmp_mux.get_stream_id() == stream_id) {
         self->m_icmp_mux.process_read_event(chunk);
         self->m_h3_client->consume_stream(stream_id, chunk.size());
+        self->note_app_progress();
         return;
     }
 
@@ -927,6 +977,9 @@ void Http3Upstream::handle_response(uint64_t stream_id, const HttpHeaders *heade
         // NOLINTBEGIN(bugprone-unchecked-optional-access)
         if (headers->status_code != HTTP_OK_STATUS) {
             m_health_check_info->error = {VPN_EC_ERROR, "Bad response code"};
+        } else {
+            // This probe's own success is liveness. Do not cancel the stream from inside its response.
+            note_app_progress(/*soft_cancel_hc=*/false);
         }
         m_health_check_info->timeout_task_id.reset();
         // NOLINTEND(bugprone-unchecked-optional-access)
@@ -1136,6 +1189,9 @@ int Http3Upstream::read_out_pending_data(uint64_t conn_id, TcpConnection *conn) 
 int Http3Upstream::raise_read_event(uint64_t conn_id, U8View data) {
     ServerReadEvent serv_event = {conn_id, data.data(), data.size(), 0};
     this->handler.func(this->handler.arg, SERVER_EVENT_READ, &serv_event);
+    if (serv_event.result > 0) {
+        note_app_progress();
+    }
     return serv_event.result;
 }
 
@@ -1267,8 +1323,16 @@ void Http3Upstream::mux_consume_callback(ServerUpstream *, uint64_t, size_t) {
     // Nothing to do
 }
 
+void Http3Upstream::mux_close_stream_callback(ServerUpstream *upstream, uint64_t stream_id) {
+    auto *self = (Http3Upstream *) upstream;
+    self->close_stream(stream_id, H3_REQUEST_CANCELLED);
+}
+
 void Http3Upstream::handle_sleep() {
     log_upstream(this, dbg, "...");
+
+    // steady_clock does not move during suspend, so pre-sleep traffic must not skip the wake probe.
+    m_last_app_progress_steady_ms.reset();
 
     if (m_state != H3US_IDLE && m_h3_client) {
         m_h3_client->flush();
