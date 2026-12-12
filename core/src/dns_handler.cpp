@@ -356,7 +356,10 @@ uint64_t ag::DnsHandlerClientListenerBase::send_as_listener(
         } else if (it->second.udp_pending.size() < MAX_UDP_QUEUE_SIZE) {
             it->second.udp_pending.emplace_back(message.begin(), message.end());
         } else {
-            log_upstream(this, info, "Failed to send UDP {} ({}) -> {}: read disabled", info.addrs->src, info.app_name,
+            // Read is stalled. Drop the oldest query so this one is still queued.
+            it->second.udp_pending.pop_front();
+            it->second.udp_pending.emplace_back(message.begin(), message.end());
+            log_upstream(this, dbg, "UDP {} ({}) -> {}: queue full, dropped oldest", info.addrs->src, info.app_name,
                     tunnel_addr_to_str(&info.addrs->dst));
         }
     } else {
@@ -598,7 +601,11 @@ bool ag::DnsHandler::update_parameters(DnsHandlerParameters parameters) {
     }
     log_handler(this, dbg, "Restarting DNS proxy with new parameters");
     m_parameters = std::move(parameters);
-    return start_dns_proxy();
+    if (!start_dns_proxy()) {
+        return false;
+    }
+    // These parameters can arrive after the system proxy was created.
+    return start_system_dns_proxy();
 }
 
 bool ag::DnsHandler::start_dns_proxy() {
@@ -619,8 +626,9 @@ bool ag::DnsHandler::start_dns_proxy() {
         return false;
     }
 
-    m_dns_proxy = std::make_unique<DnsProxyAccessor>(
-            DnsProxyAccessor::Parameters{.upstreams = std::move(m_parameters.dns_upstreams),
+    // Leave the configured list in place. The system proxy reads it after this proxy starts.
+    m_dns_proxy =
+            std::make_unique<DnsProxyAccessor>(DnsProxyAccessor::Parameters{.upstreams = m_parameters.dns_upstreams,
                     .socks_listener_address = m_parameters.dns_proxy_listener_address,
                     .socks_listener_username = m_parameters.dns_proxy_listener_username,
                     .socks_listener_password = m_parameters.dns_proxy_listener_password,
@@ -671,7 +679,18 @@ bool ag::DnsHandler::start_dns_proxy() {
 bool ag::DnsHandler::start_system_dns_proxy() {
     SystemDnsServers servers = dns_manager_get_system_servers(ServerUpstream::vpn->parameters.network_manager->dns);
 
-    if (servers.main.empty()) {
+    // A scheme:// upstream replaces host resolvers that may predate the tunnel.
+    // A plain address is only for the user proxy.
+    const bool has_url_upstream =
+            std::any_of(m_parameters.dns_upstreams.begin(), m_parameters.dns_upstreams.end(), [](const auto &upstream) {
+                return upstream.address.find("://") != std::string::npos;
+            });
+    if (has_url_upstream) {
+        servers.main.clear();
+        for (const auto &upstream : m_parameters.dns_upstreams) {
+            servers.main.emplace_back(SystemDnsServer{.address = upstream.address});
+        }
+    } else if (servers.main.empty()) {
         log_handler(this, info, "System DNS servers empty");
         servers = {};
         for (std::string_view address : AG_UNFILTERED_DNS_IPS_V4) {
