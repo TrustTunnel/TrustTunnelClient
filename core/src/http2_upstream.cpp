@@ -925,6 +925,9 @@ void Http2Upstream::do_health_check(bool need_result) {
                             },
                     },
                     this->vpn->upstream_config.health_check_timeout),
+            // The default is true. Periodic checks pass false and must keep it
+            // across the timeout, or the VPN treats the timeout as fatal.
+            .need_result = need_result,
     };
 }
 
