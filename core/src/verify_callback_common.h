@@ -31,9 +31,14 @@ inline VerifyCallbackResult verify_endpoint_cert(X509_STORE_CTX *store_ctx, VpnC
             ? vpn->upstream_config.endpoint->remote_id
             : vpn->upstream_config.endpoint->name;
 
+    const SocketAddressStorage *verification_address = &vpn->upstream_config.verification_address;
+    if (verification_address->sa_family == AF_UNSPEC) {
+        verification_address = &vpn->upstream_config.endpoint->address;
+    }
+
     CertVerifyCtx ctx{cert, chain, ssl, VT_ENDPOINT};
-    int ret = vpn->parameters.cert_verify_handler.func(host_name, (sockaddr *) &vpn->upstream_config.endpoint->address,
-            ctx, vpn->parameters.cert_verify_handler.arg);
+    int ret = vpn->parameters.cert_verify_handler.func(
+            host_name, (const sockaddr *) verification_address, ctx, vpn->parameters.cert_verify_handler.arg);
 
     return {ret, host_name, cert, chain, ctx.handler_result};
 }
