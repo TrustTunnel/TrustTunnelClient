@@ -240,6 +240,7 @@ private:
     std::string m_tun_name{};
     bool m_sport_supported{false};
     std::string m_netns{};
+    std::string m_ipv4_prefsrc{};
 };
 #elif __APPLE__ && !TARGET_OS_IPHONE
 class VpnMacTunnel : public VpnOsTunnel {
