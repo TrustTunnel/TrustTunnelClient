@@ -19,11 +19,15 @@ class VpnLibsConan(ConanFile):
         "with_ghc": [True, False],
         "sanitize": [None, "ANY"],
         "capi_linux_exports": [True, False],
+        # Build and package the `vpnlibs_trusttunnel` library. It links the Rust FFI libraries, so a build from
+        # source needs cargo. The headers are packaged in any case.
+        "with_trusttunnel": [True, False],
     }
     default_options = {
         "with_ghc": False,
         "sanitize": None,  # None means none
         "capi_linux_exports": False,
+        "with_trusttunnel": False,
     }
     # A list of paths to patches. The paths must be relative to the conanfile directory.
     # They are applied in case of the version equals 777 and mostly intended to be used
@@ -144,7 +148,8 @@ class VpnLibsConan(ConanFile):
         cmake.build(target="vpnlibs_core")
         cmake.build(target="vpnlibs_net")
         cmake.build(target="vpnlibs_tcpip")
-        cmake.build(target="vpnlibs_trusttunnel")
+        if self.options.with_trusttunnel:
+            cmake.build(target="vpnlibs_trusttunnel")
 
     def package(self):
         MODULES = [
@@ -174,8 +179,9 @@ class VpnLibsConan(ConanFile):
             "vpnlibs_net",
             "vpnlibs_tcpip",
             "vpnlibs_common",
-            "vpnlibs_trusttunnel",
         ]
+        if self.options.with_trusttunnel:
+            self.cpp_info.libs.append("vpnlibs_trusttunnel")
         if self.settings.os == "Windows":
             self.cpp_info.system_libs = ["ws2_32", "crypt32", "userenv", "version", "Fwpuclnt"]
         elif self.settings.os != 'Android':
