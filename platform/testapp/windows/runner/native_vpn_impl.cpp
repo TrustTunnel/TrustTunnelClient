@@ -1,6 +1,7 @@
 #include "native_vpn_impl.h"
 #include "trusttunnel/trusttunnel.h"
 #include "trusttunnel/trusttunnel_service.h"
+#include "trusttunnel/trusttunnel_subscription.h"
 #include "vpn/vpn.h"
 
 #include <filesystem>
@@ -183,6 +184,21 @@ std::optional<FlutterError> NativeVpnImpl::Stop() {
         warnlog(m_logger, "Failed to stop VPN service: {}", stop_result);
     }
     return std::nullopt;
+}
+
+ErrorOr<std::string> NativeVpnImpl::FetchAndApplySubscription(const std::string &endpoint_toml) {
+    trusttunnel_subscription_error *error = nullptr;
+    char *updated = trusttunnel_fetch_and_apply_subscription(endpoint_toml.c_str(), &error);
+    if (updated == nullptr) {
+        FlutterError flutter_error(
+                trusttunnel_get_subscription_error_code(error), trusttunnel_get_subscription_error_message(error));
+        trusttunnel_free_subscription_error(error);
+        return flutter_error;
+    }
+
+    std::string result(updated);
+    trusttunnel_free_subscription_string(updated);
+    return result;
 }
 
 ErrorOr<flutter::EncodableList> NativeVpnImpl::ExportLogs() {

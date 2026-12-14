@@ -1,7 +1,10 @@
 package com.adguard.testapp
 
 import NativeVpnInterface
+import FlutterError
 import android.content.Context
+import com.adguard.trusttunnel.Subscription
+import com.adguard.trusttunnel.SubscriptionException
 import com.adguard.trusttunnel.VpnPrepareActivity
 import com.adguard.trusttunnel.VpnService
 import com.adguard.trusttunnel.utils.concurrent.thread.ThreadManager
@@ -23,6 +26,14 @@ class NativeVpnImpl (
 
     override fun stop() {
         VpnService.stop(context);
+    }
+
+    override fun fetchAndApplySubscription(endpointToml: String): String {
+        return try {
+            Subscription.fetchAndApply(endpointToml)
+        } catch (e: SubscriptionException) {
+            throw FlutterError(e.code, e.message)
+        }
     }
 
     override fun exportLogs(): List<String> {

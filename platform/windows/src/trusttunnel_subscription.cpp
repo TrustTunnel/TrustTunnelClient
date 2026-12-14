@@ -1,39 +1,56 @@
 #include "trusttunnel/trusttunnel_subscription.h"
 
-#include <memory>
-
 #include "common/logger.h"
 #include "trusttunnel_subscription.h"
 
 static ag::Logger g_logger{"SUBSCRIPTION"};
 
-using FfiString = std::unique_ptr<char, decltype(&trusttunnel_subscription_string_free)>;
-
-/// Return the message of `error`, or a fallback when the error object was not created.
-static const char *error_text(const SubscriptionFfiError *error) {
-    return error != nullptr ? trusttunnel_subscription_error_message(error) : "unknown error";
+/// Log the failure to `action` a subscription and hand `error` over to the caller through `out_error`, or free it
+/// if the caller does not want it.
+static void hand_over_error(
+        const char *action, SubscriptionFfiError *error, trusttunnel_subscription_error **out_error) {
+    errlog(g_logger, "Failed to {} a subscription: {}: {}", action, trusttunnel_subscription_error_code(error),
+            trusttunnel_subscription_error_message(error));
+    if (out_error != nullptr) {
+        *out_error = error;
+    } else {
+        trusttunnel_subscription_error_free(error);
+    }
 }
 
-char *trusttunnel_fetch_and_apply_subscription(const char *endpoint_toml) {
+char *trusttunnel_fetch_and_apply_subscription(const char *endpoint_toml, trusttunnel_subscription_error **out_error) {
+    if (out_error != nullptr) {
+        *out_error = nullptr;
+    }
+
     SubscriptionFfiError *error = nullptr;
-    char *json_raw = nullptr;
-    if (trusttunnel_subscription_fetch_for_endpoint(endpoint_toml, &json_raw, &error) != 0) {
-        errlog(g_logger, "Failed to fetch a subscription: {}", error_text(error));
-        trusttunnel_subscription_error_free(error);
-        return nullptr;
-    }
-    FfiString json(json_raw, &trusttunnel_subscription_string_free);
-
-    char *updated_endpoint_raw = nullptr;
-    if (trusttunnel_subscription_apply_endpoint(endpoint_toml, json.get(), &updated_endpoint_raw, &error) != 0) {
-        errlog(g_logger, "Failed to apply a subscription: {}", error_text(error));
-        trusttunnel_subscription_error_free(error);
+    char *json = trusttunnel_subscription_fetch_for_endpoint(endpoint_toml, &error);
+    if (json == nullptr) {
+        hand_over_error("fetch", error, out_error);
         return nullptr;
     }
 
-    return updated_endpoint_raw;
+    char *updated = trusttunnel_subscription_apply_endpoint(endpoint_toml, json, &error);
+    trusttunnel_subscription_string_free(json);
+    if (updated == nullptr) {
+        hand_over_error("apply", error, out_error);
+        return nullptr;
+    }
+    return updated;
 }
 
 void trusttunnel_free_subscription_string(char *str) {
     trusttunnel_subscription_string_free(str);
+}
+
+const char *trusttunnel_get_subscription_error_code(const trusttunnel_subscription_error *error) {
+    return trusttunnel_subscription_error_code(error);
+}
+
+const char *trusttunnel_get_subscription_error_message(const trusttunnel_subscription_error *error) {
+    return trusttunnel_subscription_error_message(error);
+}
+
+void trusttunnel_free_subscription_error(trusttunnel_subscription_error *error) {
+    trusttunnel_subscription_error_free(error);
 }

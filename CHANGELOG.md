@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `nghttp2` is updated from `1.56.0` to `1.71.0`, which fixes CVE-2024-28182 (HTTP/2 CONTINUATION flood).
 - The Conan package no longer contains the `vpnlibs_trusttunnel` library by default, so a build of the package does not
   need Rust. Set the new `with_trusttunnel` option to `True` to get the library. The headers are always in the package.
+- The subscription fetch API in the platform adapters now reports a stable machine-readable failure code (see [Subscription error codes](platform/README.md#subscription-error-codes)) alongside the diagnostic, instead of collapsing every failure into `null`; the platform adapters surface the code through their subscription fetch APIs. The subscription fetch APIs for all platform adapters changed incompatibly. Subscription-only `[endpoint.subscription]` configurations are now accepted by `--refresh`, deep-link export and the setup wizard.
 
 ### Deprecated
 

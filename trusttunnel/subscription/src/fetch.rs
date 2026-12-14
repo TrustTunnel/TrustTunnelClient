@@ -117,6 +117,25 @@ impl std::fmt::Display for HttpError {
     }
 }
 
+impl HttpError {
+    /// Return the stable machine-readable code for this failure.
+    ///
+    /// The statuses the subscription protocol defines get their own codes;
+    /// 5xx is transient like a network failure, and any other status or a
+    /// bad redirect is a server-side failure that a retry does not fix.
+    pub fn code(&self) -> &'static str {
+        match self {
+            HttpError::NotHttps | HttpError::BadUrl => "invalid_url",
+            HttpError::HttpStatus(401) => "invalid_credentials",
+            HttpError::HttpStatus(403) => "subscription_disabled",
+            HttpError::HttpStatus(500..=599) | HttpError::Transport(_) => "network_error",
+            HttpError::HttpStatus(_) | HttpError::BadRedirect => "server_error",
+            HttpError::BodyTooLarge => "invalid_document",
+            HttpError::BadPinnedCertificate => "invalid_config",
+        }
+    }
+}
+
 impl std::error::Error for HttpError {}
 
 pub trait HttpTransport {
@@ -131,9 +150,7 @@ fn fetch_body(
         // Warn on every unverified fetch; never log the URL.
         eprintln!("WARNING: fetching the subscription without verifying the server certificate");
     }
-    let body = transport
-        .get(request)
-        .map_err(|e| SubscriptionError::Other(format!("Failed to fetch the subscription: {e}")))?;
+    let body = transport.get(request).map_err(SubscriptionError::Http)?;
     String::from_utf8(body)
         .map_err(|_| SubscriptionError::InvalidDocument("response is not valid UTF-8".into()))
 }
@@ -568,6 +585,26 @@ mod tests {
     }
 
     #[test]
+    fn maps_http_errors_to_stable_codes() {
+        assert_eq!(HttpError::NotHttps.code(), "invalid_url");
+        assert_eq!(HttpError::BadUrl.code(), "invalid_url");
+        assert_eq!(HttpError::HttpStatus(401).code(), "invalid_credentials");
+        assert_eq!(HttpError::HttpStatus(403).code(), "subscription_disabled");
+        assert_eq!(HttpError::HttpStatus(500).code(), "network_error");
+        assert_eq!(HttpError::HttpStatus(599).code(), "network_error");
+        assert_eq!(
+            HttpError::Transport("down".to_string()).code(),
+            "network_error"
+        );
+        assert_eq!(HttpError::HttpStatus(400).code(), "server_error");
+        assert_eq!(HttpError::HttpStatus(404).code(), "server_error");
+        assert_eq!(HttpError::HttpStatus(600).code(), "server_error");
+        assert_eq!(HttpError::BadRedirect.code(), "server_error");
+        assert_eq!(HttpError::BodyTooLarge.code(), "invalid_document");
+        assert_eq!(HttpError::BadPinnedCertificate.code(), "invalid_config");
+    }
+
+    #[test]
     fn pinned_certificate_parses_as_der() {
         let pem = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
         let certs = parse_pem_certificates(pem);
@@ -605,6 +642,7 @@ mod tests {
         let err = UreqTransport::root_store(Some("not a certificate")).unwrap_err();
         assert!(matches!(err, HttpError::BadPinnedCertificate));
         assert!(err.to_string().contains("pinned certificate"));
+        assert_eq!(err.code(), "invalid_config");
     }
 
     #[test]
@@ -708,6 +746,7 @@ mod tests {
             err.to_string().contains("Invalid subscription document"),
             "unexpected: {err}"
         );
+        assert_eq!(err.code(), "invalid_document");
     }
 
     #[test]
@@ -724,6 +763,7 @@ mod tests {
             err.to_string().contains("Failed to fetch"),
             "unexpected: {err}"
         );
+        assert_eq!(err.code(), "network_error");
     }
 
     const FETCH_ENDPOINT: &str = r#"
@@ -920,6 +960,7 @@ url = "https://u:p@vpn.example.com/subscription"
         let fragment = FETCH_ENDPOINT.replace("[endpoint.subscription]", "[endpoint.other]");
         let err = fetch_for_endpoint(&fragment, &FakeTransport(Ok(valid_body()))).unwrap_err();
         assert_eq!(err.to_string(), "No subscription URL configured.");
+        assert_eq!(err.code(), "no_subscription");
     }
 
     #[test]
@@ -937,6 +978,7 @@ url = "https://u:p@vpn.example.com/subscription"
             err.to_string().contains("Failed to parse endpoint"),
             "unexpected: {err}"
         );
+        assert_eq!(err.code(), "invalid_config");
     }
 
     #[test]

@@ -8,7 +8,11 @@ pub mod template_settings;
 pub use settings::{Listener, Settings, SocksListener, TunListener};
 
 /// Endpoint connection settings. Shared by `setup_wizard` and `deeplink-ffi`.
+///
+/// Parsing is just parsing: every field is optional. Validation is separate,
+/// see [`Endpoint::validate`].
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
 pub struct Endpoint {
     pub hostname: String,
     pub addresses: Vec<String>,
@@ -72,6 +76,34 @@ pub struct EndpointSubscription {
 impl Endpoint {
     pub fn doc() -> &'static str {
         "VPN server endpoint settings"
+    }
+
+    /// Name of the first field required to connect that is missing or empty.
+    ///
+    /// Keep the set in sync with `DeepLinkConfig::validate()` in `trusttunnel-deeplink`.
+    fn missing_required_field(&self) -> Option<&'static str> {
+        if self.hostname.is_empty() {
+            return Some("hostname");
+        }
+        if self.addresses.is_empty() || !self.addresses.iter().all(|address| !address.is_empty()) {
+            return Some("addresses");
+        }
+        if self.username.is_empty() {
+            return Some("username");
+        }
+        if self.password.is_empty() {
+            return Some("password");
+        }
+        None
+    }
+
+    /// Validate that every field required to connect is set. The error names
+    /// the field, never its value.
+    pub fn validate(&self) -> Result<(), String> {
+        match self.missing_required_field() {
+            Some(field) => Err(format!("missing required field '{field}'")),
+            None => Ok(()),
+        }
     }
 
     pub fn default_has_ipv6() -> bool {
@@ -573,6 +605,101 @@ password = "s3cr3t"
         assert!(endpoint.subscription.is_none());
         let serialized = toml::to_string(&EndpointWrapper { endpoint }).unwrap();
         assert!(!serialized.contains("subscription"));
+    }
+
+    // Parsing is parsing: a fragment may carry the subscription URL only.
+    #[test]
+    fn subscription_url_only_fragment_deserializes() {
+        let toml_str = r#"
+# The set of endpoint connection settings
+[endpoint]
+
+[endpoint.subscription]
+url = "https://u:p@vpn.example.com/subscription"
+"#;
+        let endpoint: Endpoint = toml::from_str::<EndpointWrapper>(toml_str)
+            .map(|w| w.endpoint)
+            .unwrap();
+        assert_eq!(
+            endpoint.subscription.as_ref().unwrap().url,
+            "https://u:p@vpn.example.com/subscription"
+        );
+        assert!(endpoint.hostname.is_empty());
+        assert!(endpoint.addresses.is_empty());
+        assert!(endpoint.username.is_empty());
+        assert!(endpoint.password.is_empty());
+        assert!(endpoint.has_ipv6); // the field-level default beats the container one
+        assert!(endpoint.validate().is_err());
+    }
+
+    #[test]
+    fn validate_names_the_first_missing_field() {
+        fn check(field: &str, mutate: impl FnOnce(&mut Endpoint)) {
+            let mut endpoint = sample_endpoint();
+            mutate(&mut endpoint);
+            assert_eq!(
+                endpoint.validate().unwrap_err(),
+                format!("missing required field '{field}'")
+            );
+        }
+
+        assert_eq!(sample_endpoint().validate(), Ok(()));
+        check("hostname", |e| e.hostname.clear());
+        check("addresses", |e| e.addresses.clear());
+        check("addresses", |e| e.addresses.push(String::new()));
+        check("username", |e| e.username.clear());
+        check("password", |e| e.password.clear());
+        check("password", |e| {
+            // A subscription URL does not excuse a missing field.
+            e.subscription = Some(EndpointSubscription {
+                url: "https://vpn.example.com/subscription".into(),
+                last_fetched_at: None,
+            });
+            e.password.clear();
+        });
+    }
+
+    #[test]
+    fn deeplink_export_without_a_subscription_url_requires_the_connect_fields() {
+        let mut endpoint = sample_endpoint();
+        endpoint.addresses = vec![];
+        let config = deeplink_config_from_endpoint(&endpoint).unwrap();
+        let error = trusttunnel_deeplink::encode(&config)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("addresses"), "unexpected: {error}");
+    }
+
+    #[test]
+    fn deeplink_export_accepts_a_subscription_url_only_endpoint() {
+        let endpoint = Endpoint {
+            subscription: Some(EndpointSubscription {
+                url: "https://u:p@vpn.example.com/subscription".into(),
+                last_fetched_at: None,
+            }),
+            ..Endpoint::default()
+        };
+        let config = deeplink_config_from_endpoint(&endpoint).unwrap();
+        let uri = trusttunnel_deeplink::encode(&config).unwrap();
+        let decoded = trusttunnel_deeplink::decode(&uri).unwrap();
+        assert_eq!(
+            decoded.subscription_url.as_deref(),
+            Some("https://u:p@vpn.example.com/subscription")
+        );
+    }
+
+    #[test]
+    fn subscription_url_scheme_is_left_to_the_encoder() {
+        let mut endpoint = sample_endpoint();
+        endpoint.subscription = Some(EndpointSubscription {
+            url: "http://vpn.example.com/subscription".into(),
+            last_fetched_at: None,
+        });
+        let config = deeplink_config_from_endpoint(&endpoint).unwrap();
+        let error = trusttunnel_deeplink::encode(&config)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("https"), "unexpected: {error}");
     }
 
     #[test]

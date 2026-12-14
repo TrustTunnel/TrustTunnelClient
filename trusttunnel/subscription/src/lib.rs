@@ -33,9 +33,33 @@ pub(crate) fn parse_endpoint_toml(endpoint_toml: &str) -> Result<Endpoint, Subsc
 
 #[derive(Debug)]
 pub enum SubscriptionError {
+    /// The endpoint has no subscription URL to fetch from.
     NoSubscription,
+    /// The subscription request failed before a document could be read.
+    Http(HttpError),
+    /// The document announces a version this client does not understand.
+    UnsupportedVersion(u64),
+    /// The response is not a valid subscription document.
     InvalidDocument(String),
+    /// The configuration passed in cannot be parsed or composed.
     Other(String),
+}
+
+impl SubscriptionError {
+    /// Return the stable machine-readable code surfaced to the platform
+    /// adapters and their host applications.
+    ///
+    /// The set is a closed contract: adding or renaming a code is a breaking
+    /// change for every platform adapter.
+    pub fn code(&self) -> &'static str {
+        match self {
+            SubscriptionError::NoSubscription => "no_subscription",
+            SubscriptionError::Http(error) => error.code(),
+            SubscriptionError::UnsupportedVersion(_) => "unsupported_version",
+            SubscriptionError::InvalidDocument(_) => "invalid_document",
+            SubscriptionError::Other(_) => "invalid_config",
+        }
+    }
 }
 
 impl std::fmt::Display for SubscriptionError {
@@ -43,6 +67,15 @@ impl std::fmt::Display for SubscriptionError {
         match self {
             SubscriptionError::NoSubscription => {
                 write!(f, "No subscription URL configured.")
+            }
+            SubscriptionError::Http(error) => {
+                write!(f, "Failed to fetch the subscription: {error}")
+            }
+            SubscriptionError::UnsupportedVersion(version) => {
+                write!(
+                    f,
+                    "Invalid subscription document: unsupported version {version}; please upgrade trusttunnel_client"
+                )
             }
             SubscriptionError::InvalidDocument(reason) => {
                 write!(f, "Invalid subscription document: {reason}")

@@ -143,6 +143,8 @@ The configuration file uses TOML format. Below are all available settings.
 | `subscription.url` | string | `""` | HTTPS URL of the subscription document, optionally with embedded HTTP Basic Auth credentials (`https://user:pass@host/path`). Empty disables the subscription. Fresh endpoint parameters are pulled from it on `--refresh`. When the URL host matches `hostname` and the endpoint has a pinned `certificate` or `skip_verification = true`, the fetch reuses that verification policy and connects to the first of the endpoint's `addresses`; otherwise the URL host is resolved and verified normally |
 | `subscription.last_fetched_at` | string | `null` | Time of the last successful fetch (RFC 3339 UTC). Absent until the first successful refresh |
 
+A config that contains only `[endpoint.subscription].url` is enough for `--refresh`, `--export-deeplink` and the setup wizard; `hostname`, `addresses`, `username` and `password` become required only once the client connects.
+
 ### TUN Listener Settings (`[listener.tun]`)
 
 | Variable | Type | Default | Description |

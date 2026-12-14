@@ -13,9 +13,12 @@ object Subscription {
      * @param endpointToml A TOML string beginning with `[endpoint]` that holds an
      *         `[endpoint.subscription]` section with the subscription URL.
      * @return The updated TOML string beginning with `[endpoint]`, with the fetched
-     *         subscription parameters applied, or `null` on any failure. Blocks until
-     *         the request completes.
+     *         subscription parameters applied. Blocks until the request completes.
+     * @throws SubscriptionException if the subscription cannot be fetched or applied.
+     *         [SubscriptionException.code] carries a stable machine-readable failure
+     *         code and is safe to branch on.
      */
     @JvmStatic
-    external fun fetchAndApply(endpointToml: String): String?
+    @Throws(SubscriptionException::class)
+    external fun fetchAndApply(endpointToml: String): String
 }
