@@ -10,16 +10,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- `nghttp2` is updated from `1.56.0` to `1.71.0`, which fixes CVE-2024-28182 (HTTP/2 CONTINUATION flood).
-- The Conan package no longer contains the `vpnlibs_trusttunnel` library by default, so a build of the package does not
-  need Rust. Set the new `with_trusttunnel` option to `True` to get the library. The headers are always in the package.
-- The subscription fetch API in the platform adapters now reports a stable machine-readable failure code (see [Subscription error codes](platform/README.md#subscription-error-codes)) alongside the diagnostic, instead of collapsing every failure into `null`; the platform adapters surface the code through their subscription fetch APIs. The subscription fetch APIs for all platform adapters changed incompatibly. Subscription-only `[endpoint.subscription]` configurations are now accepted by `--refresh`, deep-link export and the setup wizard.
-
 ### Deprecated
 
 ### Removed
 
 ### Fixed
+
+### Security
+
+## [1.3.2-rc.3] - 2026-12-14
+
+### Changed
+
+- `nghttp2` is updated from `1.56.0` to `1.71.0`, which fixes CVE-2024-28182 (HTTP/2 CONTINUATION flood).
+- The Conan package no longer contains the `vpnlibs_trusttunnel` library by default, so a build of the package does not
+  need Rust. Set the new `with_trusttunnel` option to `True` to get the library. The headers are always in the package.
+- The subscription fetch API in the platform adapters now reports a stable machine-readable failure code (see [Subscription error codes](platform/README.md#subscription-error-codes)) alongside the diagnostic, instead of collapsing every failure into `null`; the platform adapters surface the code through their subscription fetch APIs. The subscription fetch APIs for all platform adapters changed incompatibly. Subscription-only `[endpoint.subscription]` configurations are now accepted by `--refresh`, deep-link export and the setup wizard.
 
 ### Security
 
@@ -592,7 +598,8 @@ For this purpose, new event `VPN_EVENT_CONNECTION_INFO` was introduced in `VpnEv
 
 - VpnLibs is now open-source.
 
-[Unreleased]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.2-rc.2...HEAD
+[Unreleased]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.2-rc.3...HEAD
+[1.3.2-rc.3]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.2-rc.2...v1.3.2-rc.3
 [1.3.2-rc.2]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.2-rc.1...v1.3.2-rc.2
 [1.3.2-rc.1]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.0...v1.3.2-rc.1
 [1.3.0]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.0-rc.4...v1.3.0
