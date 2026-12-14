@@ -36,7 +36,7 @@ class VpnLibsConan(ConanFile):
     exports_sources = patch_files
 
     def requirements(self):
-        self.requires("dns-libs/2.11.1-2-g5154bcdb@adguard/oss", transitive_headers=True)
+        self.requires("dns-libs/2.11.1-3-g3f940571@adguard/oss", transitive_headers=True)
         self.requires("native_libs_common/8.2.4@adguard/oss", transitive_headers=True)
 
         self.requires("brotli/1.2.1", transitive_headers=True)
