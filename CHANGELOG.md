@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `dns-libs` is updated to the version with `libevent` 2.1.13.
+- `libevent` is updated from `2.1.11` to `2.1.13`.
+- `native_libs_common` is updated from `8.2.3` to `8.2.4`.
+
 ### Deprecated
 
 ### Removed
