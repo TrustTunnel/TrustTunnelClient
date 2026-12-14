@@ -10,6 +10,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `dns-libs` is updated to the version with `libevent` 2.1.13.
+- `libevent` is updated from `2.1.11` to `2.1.13`.
+- `native_libs_common` is updated from `8.2.3` to `8.2.4`.
 - `nghttp2` is updated from `1.56.0` to `1.71.0`, which fixes CVE-2024-28182 (HTTP/2 CONTINUATION flood).
 - The Conan package no longer contains the `vpnlibs_trusttunnel` library by default, so a build of the package does not
   need Rust. Set the new `with_trusttunnel` option to `True` to get the library. The headers are always in the package.
