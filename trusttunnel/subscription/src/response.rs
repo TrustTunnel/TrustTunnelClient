@@ -68,10 +68,7 @@ impl SubscriptionResponse {
 
     fn validate(&self) -> Result<(), SubscriptionError> {
         if self.version > SUPPORTED_VERSION {
-            return Err(SubscriptionError::InvalidDocument(format!(
-                "unsupported version {}; please upgrade trusttunnel_client",
-                self.version
-            )));
+            return Err(SubscriptionError::UnsupportedVersion(self.version));
         }
         for (field, value) in [
             ("hostname", &self.hostname),
@@ -141,6 +138,7 @@ mod tests {
         doc["version"] = serde_json::json!(2);
         let err = SubscriptionResponse::from_json(&doc.to_string()).unwrap_err();
         assert!(err.to_string().contains("upgrade"), "unexpected: {err}");
+        assert_eq!(err.code(), "unsupported_version");
     }
 
     #[test]
@@ -156,6 +154,7 @@ mod tests {
         doc["password"] = serde_json::json!("");
         let err = SubscriptionResponse::from_json(&doc.to_string()).unwrap_err();
         assert!(err.to_string().contains("password"), "unexpected: {err}");
+        assert_eq!(err.code(), "invalid_document");
     }
 
     #[test]

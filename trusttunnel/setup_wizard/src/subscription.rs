@@ -105,6 +105,22 @@ mod tests {
     }
 
     #[test]
+    fn url_only_candidate_is_filled_in_by_the_fetch() {
+        let mut candidate = trusttunnel_settings::Endpoint {
+            subscription: Some(trusttunnel_settings::EndpointSubscription {
+                url: "https://u:p@hint.example.com/subscription".to_string(),
+                last_fetched_at: None,
+            }),
+            ..trusttunnel_settings::Endpoint::default()
+        };
+        assert!(candidate.validate().is_err());
+        fetch_and_apply_with(&mut candidate, &FakeTransport(Ok(body()))).unwrap();
+        assert_eq!(candidate.validate(), Ok(()));
+        assert_eq!(candidate.hostname, "live.example.com");
+        assert_eq!(candidate.addresses, vec!["5.6.7.8:443".to_string()]);
+    }
+
+    #[test]
     fn no_subscription_returns_error_and_leaves_candidate_untouched() {
         let mut candidate = complete_candidate();
         candidate.subscription = None;

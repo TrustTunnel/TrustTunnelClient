@@ -5,39 +5,49 @@
 
 static ag::Logger g_logger{"SUBSCRIPTION"};
 
-/// Return the message of `error`, or a fallback when the error object was not created.
-static const char *error_text(const SubscriptionFfiError *error) {
-    return error != nullptr ? trusttunnel_subscription_error_message(error) : "unknown error";
+NSErrorDomain const TrustTunnelSubscriptionErrorDomain = @"com.adguard.TrustTunnel.Subscription";
+NSErrorUserInfoKey const TrustTunnelSubscriptionErrorCodeKey = @"com.adguard.TrustTunnel.SubscriptionErrorCode";
+
+/// Log the failure to `action` a subscription, copy `ffiError` into `*error` if requested, and free `ffiError`.
+static void report_error(const char *action, SubscriptionFfiError *ffiError, NSError **error) {
+    errlog(g_logger, "Failed to {} a subscription: {}: {}", action, trusttunnel_subscription_error_code(ffiError),
+           trusttunnel_subscription_error_message(ffiError));
+    if (error) {
+        // The numeric code is deliberately unused: the stable code lives in
+        // userInfo so consumers can forward it without a numeric-to-string table.
+        *error = [NSError
+                errorWithDomain:TrustTunnelSubscriptionErrorDomain
+                           code:0
+                       userInfo:@{
+                           NSLocalizedDescriptionKey :
+                                   [NSString stringWithUTF8String:trusttunnel_subscription_error_message(ffiError)],
+                           TrustTunnelSubscriptionErrorCodeKey :
+                                   [NSString stringWithUTF8String:trusttunnel_subscription_error_code(ffiError)],
+                       }];
+    }
+    trusttunnel_subscription_error_free(ffiError);
 }
 
 @implementation TrustTunnelSubscription
 
-+ (nullable NSString *)fetchAndApplySubscription:(NSString *)endpointToml {
-    if (endpointToml == nil) {
-        errlog(g_logger, "Failed to fetch a subscription: endpoint TOML is nil");
++ (nullable NSString *)fetchAndApplySubscription:(NSString *)endpointToml error:(NSError *_Nullable *_Nullable)error {
+    SubscriptionFfiError *ffiError = nullptr;
+    char *json = trusttunnel_subscription_fetch_for_endpoint(endpointToml.UTF8String, &ffiError);
+    if (json == nullptr) {
+        report_error("fetch", ffiError, error);
         return nil;
     }
 
-    SubscriptionFfiError *cError = nullptr;
-    char *jsonResult = NULL;
-    if (trusttunnel_subscription_fetch_for_endpoint([endpointToml UTF8String], &jsonResult, &cError) != 0) {
-        errlog(g_logger, "Failed to fetch a subscription: {}", error_text(cError));
-        trusttunnel_subscription_error_free(cError);
+    char *updated = trusttunnel_subscription_apply_endpoint(endpointToml.UTF8String, json, &ffiError);
+    trusttunnel_subscription_string_free(json);
+    if (updated == nullptr) {
+        report_error("apply", ffiError, error);
         return nil;
     }
 
-    char *result = NULL;
-    if (trusttunnel_subscription_apply_endpoint([endpointToml UTF8String], jsonResult, &result, &cError) != 0) {
-        errlog(g_logger, "Failed to apply a subscription: {}", error_text(cError));
-        trusttunnel_subscription_error_free(cError);
-        trusttunnel_subscription_string_free(jsonResult);
-        return nil;
-    }
-    trusttunnel_subscription_string_free(jsonResult);
-
-    NSString *toml = [NSString stringWithUTF8String:result];
-    trusttunnel_subscription_string_free(result);
-    return toml;
+    NSString *result = [NSString stringWithUTF8String:updated];
+    trusttunnel_subscription_string_free(updated);
+    return result;
 }
 
 @end
