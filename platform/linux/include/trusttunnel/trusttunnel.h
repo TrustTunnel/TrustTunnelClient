@@ -69,6 +69,10 @@ TT_LINUX_EXPORT void trusttunnel_stop(void);
  * is invalid or the client cannot be created; a later connection failure is reported through
  * `state_changed_cb`.
  *
+ * Unlike the `trusttunnel_start()`/`trusttunnel_stop()` pair, this call is not serialized by the
+ * process-wide manager: only one session per process is supported because the instance uses
+ * process-wide global state.
+ *
  * The callbacks and their arguments passed to this function must remain valid throughout the
  * lifetime of the VPN client.
  *

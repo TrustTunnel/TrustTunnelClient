@@ -1,6 +1,6 @@
 # <p align="center">TrustTunnel CLI Client</p>
 
-Here you can find the adapters for Android, Apple and Windows.
+Here you can find the adapters for Android, Apple, Linux and Windows.
 
 These adapters are designed to help integrate TrustTunnel Client Libraries into applications written in a native platform code.
 
