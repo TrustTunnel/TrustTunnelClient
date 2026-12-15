@@ -19,11 +19,15 @@ class VpnLibsConan(ConanFile):
         "with_ghc": [True, False],
         "sanitize": [None, "ANY"],
         "capi_linux_exports": [True, False],
+        # Build and package the `vpnlibs_trusttunnel` library. It links the Rust FFI libraries, so a build from
+        # source needs cargo. The headers are packaged in any case.
+        "with_trusttunnel": [True, False],
     }
     default_options = {
         "with_ghc": False,
         "sanitize": None,  # None means none
         "capi_linux_exports": False,
+        "with_trusttunnel": False,
     }
     # A list of paths to patches. The paths must be relative to the conanfile directory.
     # They are applied in case of the version equals 777 and mostly intended to be used
@@ -32,17 +36,17 @@ class VpnLibsConan(ConanFile):
     exports_sources = patch_files
 
     def requirements(self):
-        self.requires("dns-libs/2.11.0-1-g8be3dd64@adguard/oss", transitive_headers=True)
-        self.requires("native_libs_common/8.2.2@adguard/oss", transitive_headers=True)
+        self.requires("dns-libs/2.11.1-3-g3f940571@adguard/oss", transitive_headers=True)
+        self.requires("native_libs_common/8.2.4@adguard/oss", transitive_headers=True)
 
-        self.requires("brotli/1.1.0", transitive_headers=True)
+        self.requires("brotli/1.2.1", transitive_headers=True)
         self.requires("cxxopts/3.1.1", transitive_headers=True)
         self.requires("http_parser/2.9.4", transitive_headers=True)
         self.requires("klib/2021-04-06@adguard/oss", transitive_headers=True)
         self.requires("ldns/2021-03-29@adguard/oss", transitive_headers=True)
-        self.requires("libevent/2.1.11@adguard/oss", transitive_headers=True)
+        self.requires("libevent/2.1.13@adguard/oss", transitive_headers=True)
         self.requires("magic_enum/0.9.5", transitive_headers=True)
-        self.requires("nghttp2/1.56.0@adguard/oss", transitive_headers=True)
+        self.requires("nghttp2/1.71.0@adguard/oss", transitive_headers=True)
         self.requires("nlohmann_json/3.12.0")
         self.requires("tomlplusplus/3.3.0")
         self.requires("zlib/1.3.1", transitive_headers=True)
@@ -144,7 +148,8 @@ class VpnLibsConan(ConanFile):
         cmake.build(target="vpnlibs_core")
         cmake.build(target="vpnlibs_net")
         cmake.build(target="vpnlibs_tcpip")
-        cmake.build(target="vpnlibs_trusttunnel")
+        if self.options.with_trusttunnel:
+            cmake.build(target="vpnlibs_trusttunnel")
 
     def package(self):
         MODULES = [
@@ -174,8 +179,9 @@ class VpnLibsConan(ConanFile):
             "vpnlibs_net",
             "vpnlibs_tcpip",
             "vpnlibs_common",
-            "vpnlibs_trusttunnel",
         ]
+        if self.options.with_trusttunnel:
+            self.cpp_info.libs.append("vpnlibs_trusttunnel")
         if self.settings.os == "Windows":
             self.cpp_info.system_libs = ["ws2_32", "crypt32", "userenv", "version", "Fwpuclnt"]
         elif self.settings.os != 'Android':

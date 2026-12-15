@@ -109,6 +109,34 @@ void NativeVpnInterface::SetUp(
     }
   }
   {
+    BasicMessageChannel<> channel(binary_messenger, "dev.flutter.pigeon.com_adguard_testapp.NativeVpnInterface.fetchAndApplySubscription" + prepended_suffix, &GetCodec());
+    if (api != nullptr) {
+      channel.SetMessageHandler([api](const EncodableValue& message, const flutter::MessageReply<EncodableValue>& reply) {
+        try {
+          const auto& args = std::get<EncodableList>(message);
+          const auto& encodable_endpoint_toml_arg = args.at(0);
+          if (encodable_endpoint_toml_arg.IsNull()) {
+            reply(WrapError("endpoint_toml_arg unexpectedly null."));
+            return;
+          }
+          const auto& endpoint_toml_arg = std::get<std::string>(encodable_endpoint_toml_arg);
+          ErrorOr<std::string> output = api->FetchAndApplySubscription(endpoint_toml_arg);
+          if (output.has_error()) {
+            reply(WrapError(output.error()));
+            return;
+          }
+          EncodableList wrapped;
+          wrapped.push_back(EncodableValue(std::move(output).TakeValue()));
+          reply(EncodableValue(std::move(wrapped)));
+        } catch (const std::exception& exception) {
+          reply(WrapError(exception.what()));
+        }
+      });
+    } else {
+      channel.SetMessageHandler(nullptr);
+    }
+  }
+  {
     BasicMessageChannel<> channel(binary_messenger, "dev.flutter.pigeon.com_adguard_testapp.NativeVpnInterface.exportLogs" + prepended_suffix, &GetCodec());
     if (api != nullptr) {
       channel.SetMessageHandler([api](const EncodableValue& message, const flutter::MessageReply<EncodableValue>& reply) {

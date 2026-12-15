@@ -29,6 +29,7 @@ set(SOURCE_FILES
         src/connection_info.cpp
         src/auto_network_monitor.cpp
         src/persistent_ring_buffer.cpp
+        src/subscription_refresh.cpp
         )
 
 # The system extension mode is implemented for macOS only. iOS builds share the
@@ -241,6 +242,12 @@ if (CMAKE_SYSTEM_NAME MATCHES "Linux")
             # zig cannot parse. CRATE_CC_NO_DEFAULTS drops the flags cc-rs adds
             # on its own and leaves the wrapper's target in place.
             set(CARGO_ENV_CC_NO_DEFAULTS "CRATE_CC_NO_DEFAULTS=1")
+
+            # CRATE_CC_NO_DEFAULTS also drops cc-rs' `-O` flag. Without one, zig
+            # compiles C code (ring's BoringSSL) in its Debug mode with UBSan checks.
+            if (NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+                set(CARGO_ENV_CFLAGS "CFLAGS_${RUST_TARGET_TRIPLE}=-O3")
+            endif ()
         endif ()
     elseif (CMAKE_CROSSCOMPILING)
         message(WARNING "Unexpected compiler, the Rust client FFI won't be cross-compiled")
@@ -250,6 +257,8 @@ endif ()
 message("Rust target triple: ${RUST_TARGET_TRIPLE}")
 
 set(DEEPLINK_FFI_LIBFILE "${RUST_WORKSPACE_TARGET_DIR}/${TARGET_SUBDIR}/${DEEPLINK_FFI_LIBNAME}")
+set(SUBSCRIPTION_FFI_STATICLIB_NAME ${CMAKE_STATIC_LIBRARY_PREFIX}trusttunnel_subscription_ffi${CMAKE_STATIC_LIBRARY_SUFFIX})
+set(SUBSCRIPTION_FFI_LIBFILE "${RUST_WORKSPACE_TARGET_DIR}/${TARGET_SUBDIR}/${SUBSCRIPTION_FFI_STATICLIB_NAME}")
 set(CLIENT_FFI_STATICLIB_NAME ${CMAKE_STATIC_LIBRARY_PREFIX}trusttunnel_client_ffi${CMAKE_STATIC_LIBRARY_SUFFIX})
 set(CLIENT_FFI_LIBFILE "${RUST_WORKSPACE_TARGET_DIR}/${TARGET_SUBDIR}/${CLIENT_FFI_STATICLIB_NAME}")
 
@@ -265,9 +274,10 @@ if (ANDROID)
             cargo ${CARGO_TARGET}
             ${CARGO_BUILD_TYPE}
             --package trusttunnel-deeplink-ffi
+            --package trusttunnel-subscription-ffi
             TEST_COMMAND ""
             INSTALL_COMMAND ""
-            BUILD_BYPRODUCTS ${DEEPLINK_FFI_LIBFILE}
+            BUILD_BYPRODUCTS ${DEEPLINK_FFI_LIBFILE} ${SUBSCRIPTION_FFI_LIBFILE}
             )
     set(DEEPLINK_FFI_BUILD_TARGET trusttunnel_rust)
 else ()
@@ -277,13 +287,13 @@ else ()
             UPDATE_COMMAND ""
             PATCH_COMMAND ""
             CONFIGURE_COMMAND ""
-            BUILD_COMMAND ${CMAKE_COMMAND} -E env CARGO_BUILD_TARGET_DIR=${RUST_WORKSPACE_TARGET_DIR} TT_CLIENT_VERSION=${TT_CLIENT_VERSION_FULL} ${CARGO_ENV_CC} "${CARGO_ENV_RUSTFLAGS}" ${CARGO_ENV_CC_NO_DEFAULTS}
+            BUILD_COMMAND ${CMAKE_COMMAND} -E env CARGO_BUILD_TARGET_DIR=${RUST_WORKSPACE_TARGET_DIR} TT_CLIENT_VERSION=${TT_CLIENT_VERSION_FULL} ${CARGO_ENV_CC} "${CARGO_ENV_RUSTFLAGS}" ${CARGO_ENV_CC_NO_DEFAULTS} ${CARGO_ENV_CFLAGS}
             cargo ${CARGO_CHANNEL} build ${CARGO_EXTRA_ARGS}
             --manifest-path=<SOURCE_DIR>/Cargo.toml ${CARGO_BUILD_TYPE} ${CARGO_TARGET}
             --workspace
             TEST_COMMAND ""
             INSTALL_COMMAND ""
-            BUILD_BYPRODUCTS ${DEEPLINK_FFI_LIBFILE} ${CLIENT_FFI_LIBFILE}
+            BUILD_BYPRODUCTS ${DEEPLINK_FFI_LIBFILE} ${CLIENT_FFI_LIBFILE} ${SUBSCRIPTION_FFI_LIBFILE}
             )
     set(DEEPLINK_FFI_BUILD_TARGET trusttunnel_rust)
 endif ()
@@ -294,6 +304,17 @@ set_target_properties(trusttunnel_deeplink_ffi PROPERTIES
     INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/deeplink-ffi/include"
 )
 add_dependencies(trusttunnel_deeplink_ffi ${DEEPLINK_FFI_BUILD_TARGET})
+
+add_library(trusttunnel_subscription_ffi STATIC IMPORTED GLOBAL)
+set_target_properties(trusttunnel_subscription_ffi PROPERTIES
+    IMPORTED_LOCATION "${SUBSCRIPTION_FFI_LIBFILE}"
+    INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/subscription-ffi/include"
+)
+if (WIN32)
+    target_link_libraries(trusttunnel_subscription_ffi INTERFACE Bcrypt)
+endif ()
+add_dependencies(trusttunnel_subscription_ffi ${DEEPLINK_FFI_BUILD_TARGET})
+target_link_libraries(vpnlibs_trusttunnel trusttunnel_subscription_ffi)
 
 if (NOT ANDROID)
     add_library(trusttunnel_client_ffi STATIC IMPORTED GLOBAL)

@@ -15,7 +15,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- The library now uses 3 parallel HTTP/2 sessions with up to 8 connections on each by default (previously 8 sessions and 5 connections); `VpnEndpoint::http2_sessions_num` sets the maximum number of parallel HTTP/2 sessions with the endpoint (ignored for HTTP/3).
+- `dns-libs` is updated to the version with `libevent` 2.1.13.
+- `libevent` is updated from `2.1.11` to `2.1.13`.
+- `native_libs_common` is updated from `8.2.3` to `8.2.4`.
 
 ### Deprecated
 
@@ -23,10 +25,45 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- TCP early ACK for exclusions (`VpnSettings::exclusions_tcp_early_ack_enabled`) now applies to IPv4 destinations only. Before, a connection to an IPv6 destination got a successful connect result and then stalled if the endpoint had no IPv6, so the application did not fall back to IPv4.
-- A connection no longer stalls if the library moves it to another upstream after it reads the first data (for example, after the TLS ClientHello) and that upstream reports an error. Now the client side of the connection is closed.
+### Security
+
+## [1.3.2-rc.3] - 2026-12-14
+
+### Changed
+
+- `nghttp2` is updated from `1.56.0` to `1.71.0`, which fixes CVE-2024-28182 (HTTP/2 CONTINUATION flood).
+- The Conan package no longer contains the `vpnlibs_trusttunnel` library by default, so a build of the package does not
+  need Rust. Set the new `with_trusttunnel` option to `True` to get the library. The headers are always in the package.
+- The subscription fetch API in the platform adapters now reports a stable machine-readable failure code (see [Subscription error codes](platform/README.md#subscription-error-codes)) alongside the diagnostic, instead of collapsing every failure into `null`; the platform adapters surface the code through their subscription fetch APIs. The subscription fetch APIs for all platform adapters changed incompatibly. Subscription-only `[endpoint.subscription]` configurations are now accepted by `--refresh`, deep-link export and the setup wizard.
 
 ### Security
+
+- Updated the bundled Brotli to 1.2.1 to fix a memory-safety vulnerability.
+
+## [1.3.2-rc.2] - 2026-12-09
+
+### Fixed
+
+- Fixed the Linux console client link failure because the C code of Rust dependencies was compiled with UBSan checks.
+
+## [1.3.2-rc.1] - 2026-12-09
+
+### Added
+
+- Subscription URL support: the `[endpoint.subscription]` config table, subscription URL import in the setup wizard, `trusttunnel_client --refresh`, the `SIGHUP` config reload on Linux and macOS, the subscription URL round-trip in deep-links, and the subscription fetch API in the platform adapters.
+
+### Changed
+
+- The library now uses 3 parallel HTTP/2 sessions with up to 8 connections on each by default (previously 8 sessions and 5 connections); `VpnEndpoint::http2_sessions_num` sets the maximum number of parallel HTTP/2 sessions with the endpoint (ignored for HTTP/3).
+
+### Fixed
+
+- Fixed a use-after-free in the macOS DNS settings manager: a `SystemConfiguration` callback that was already scheduled could run after the manager was destroyed.
+- A TLS ClientHello split across two TLS records (for example by the anti-DPI "Split TLS record in the middle of SNI" mode) is now reassembled before parsing, so the SNI scanner finds the domain instead of giving up.
+- Fixed the HTTP/3 handoff discarding server datagrams as coming from anunknown path, which prevented the QUIC handshake from completing after a valid Retry.
+- TCP early ACK for exclusions (`VpnSettings::exclusions_tcp_early_ack_enabled`) now applies to IPv4 destinations only. Before, a connection to an IPv6 destination got a successful connect result and then stalled if the endpoint had no IPv6, so the application did not fall back to IPv4.
+- A connection no longer stalls if the library moves it to another upstream after it reads the first data (for example, after the TLS ClientHello) and that upstream reports an error. Now the client side of the connection is closed.
+- The HTTP/2 upstream no longer leaks an SSL object when the connection to the endpoint fails at once.
 
 ## [1.3.0] - 2026-11-19
 
@@ -570,7 +607,10 @@ For this purpose, new event `VPN_EVENT_CONNECTION_INFO` was introduced in `VpnEv
 
 - VpnLibs is now open-source.
 
-[Unreleased]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.2-rc.3...HEAD
+[1.3.2-rc.3]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.2-rc.2...v1.3.2-rc.3
+[1.3.2-rc.2]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.2-rc.1...v1.3.2-rc.2
+[1.3.2-rc.1]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.0...v1.3.2-rc.1
 [1.3.0]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.0-rc.4...v1.3.0
 [1.3.0-rc.4]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.0-rc.3...v1.3.0-rc.4
 [1.3.0-rc.3]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.0-rc.2...v1.3.0-rc.3

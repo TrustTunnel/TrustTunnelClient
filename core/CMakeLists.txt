@@ -94,6 +94,10 @@ add_unit_test(test_socks_idle_close "${TEST_DIR}" "${TEST_EXTRA_INCLUDES}" TRUE 
 target_link_libraries(test_socks_idle_close PRIVATE vpnlibs_core)
 add_unit_test(test_http2_upstream "${TEST_DIR}" "${TEST_EXTRA_INCLUDES}" TRUE TRUE)
 target_link_libraries(test_http2_upstream PRIVATE vpnlibs_core)
+if (NOT DISABLE_HTTP3)
+    add_unit_test(test_http3_upstream_handoff "${TEST_DIR}" "${TEST_EXTRA_INCLUDES}" TRUE TRUE)
+    target_link_libraries(test_http3_upstream_handoff PRIVATE vpnlibs_core)
+endif()
 
 set(MOCKED_SOURCE_FILES
         ${SOURCE_FILES}
@@ -134,6 +138,7 @@ target_include_directories(vpnlibs_core_mocked PUBLIC ${TEST_EXTRA_INCLUDES})
 add_unit_test(test_domain_filter "${TEST_DIR}" "${TEST_EXTRA_INCLUDES}" TRUE FALSE)
 add_unit_test(test_utils "${TEST_DIR}" "${TEST_EXTRA_INCLUDES}" TRUE FALSE)
 add_unit_test(test_domain_extractor "${TEST_DIR}" "${TEST_EXTRA_INCLUDES}" TRUE FALSE)
+add_unit_test(test_domain_extractor_split "${TEST_DIR}" "${TEST_EXTRA_INCLUDES}" TRUE FALSE)
 
 add_unit_test(test_tunnel "${TEST_DIR}" "${TEST_EXTRA_INCLUDES}" TRUE TRUE)
 add_unit_test(test_memory_buffer "${TEST_DIR}" "${TEST_EXTRA_INCLUDES}" TRUE TRUE)

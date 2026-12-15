@@ -29,22 +29,33 @@ struct VpnCallbacks {
     std::function<void(VpnConnectionInfoEvent *)> connection_info_handler;
 };
 
+// Not thread-safe: callers must serialize calls to the public methods.
 class TrustTunnelClient {
 private:
     class FileHandler {
     public:
         explicit FileHandler(std::string_view filename)
                 : m_filename(filename)
-                , m_file(std::fopen(filename.data(), "w")) {
+                , m_file(open_log_file(filename)) {
         }
         ~FileHandler() {
-            std::fclose(m_file);
+            if (m_file != nullptr) {
+                std::fclose(m_file);
+            }
         }
         FILE *get_file() {
             return m_file;
         }
 
     private:
+        // Truncate the log on the first open of the process and append on every later one (e.g.
+        // after a configuration reload), so a reload keeps the previous entries while repeated
+        // process starts do not grow the file without bound.
+        static FILE *open_log_file(std::string_view filename) {
+            static std::atomic_bool first_open{true};
+            return std::fopen(filename.data(), first_open.exchange(false) ? "w" : "a");
+        }
+
         std::string m_filename;
         FILE *m_file;
     };
