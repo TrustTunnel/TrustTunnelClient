@@ -38,6 +38,7 @@ See [README.md](README.md) for full product details and
 | `trusttunnel/` | CLI client app, config parsing; contains Rust sub-crates: `deeplink-ffi/`, `settings/`, `setup_wizard/` (wizard library), `client-ffi/` (C++ client FFI), `subscription/` (subscription fetch/apply), `subscription-ffi/` (C subscription FFI) |
 | `platform/android/` | Android adapter (Kotlin/Gradle) |
 | `platform/apple/` | Apple adapter (Swift/ObjC, CocoaPods, XCFramework) |
+| `platform/linux/` | Linux adapter (C++/CMake, static C API library) |
 | `platform/windows/` | Windows adapter (C++/CMake) |
 | `platform/testapp/` | Flutter test application for platform adapters |
 | `third-party/` | Vendored dependencies: lwip, pcap_savefile, wintun |
