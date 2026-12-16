@@ -40,8 +40,8 @@ class VpnPrepareActivity : Activity() {
         }
     }
 
-    // Context.getDisplay() is this window's display. It exists from API 30.
-    // Display.DEFAULT_DISPLAY is the primary display, which can be another screen.
+    // WindowManager.getDefaultDisplay() is deprecated since API 30. For an Activity it
+    // already returns this activity's display; Context.getDisplay() is the replacement.
     private fun displayRotation(): Int {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val current = display
