@@ -186,13 +186,15 @@ public:
 
     /**
      * Open a minimal HTTP/2 session that accepts outgoing requests and start a health check.
+     * @return the stream id of the health check, or nullopt if the session or request failed
      */
-    bool start_health_check(bool need_result) {
+    std::optional<uint32_t> start_health_check(bool need_result) {
         struct Context {
             Http2UpstreamTest *self;
             bool need_result;
             bool session_opened;
-        } ctx{this, need_result, false};
+            std::optional<uint32_t> stream_id;
+        } ctx{this, need_result, false, std::nullopt};
         bool dispatched = vpn_event_loop_dispatch_sync(
                 this->ev_loop.get(),
                 [](void *arg) {
@@ -207,10 +209,13 @@ public:
                     ctx->session_opened = ctx->self->upstream->m_session != nullptr;
                     if (ctx->session_opened) {
                         ctx->self->upstream->do_health_check(ctx->need_result);
+                        if (ctx->self->upstream->m_health_check_info.has_value()) {
+                            ctx->stream_id = ctx->self->upstream->m_health_check_info->stream_id;
+                        }
                     }
                 },
                 &ctx);
-        return dispatched && ctx.session_opened;
+        return dispatched && ctx.session_opened ? ctx.stream_id : std::nullopt;
     }
 
     static void server_handler(void *arg, ServerEvent what, void *) {
@@ -269,7 +274,9 @@ TEST_F(Http2UpstreamTest, IdleEndpointClose) {
 TEST_F(Http2UpstreamTest, PeriodicHealthCheckTimeoutIsNotFatal) {
     this->vpn->upstream_config.health_check_timeout = 20ms;
 
-    ASSERT_TRUE(this->start_health_check(/*need_result=*/false)) << "failed to start the health check";
+    std::optional<uint32_t> stream_id = this->start_health_check(/*need_result=*/false);
+    ASSERT_TRUE(stream_id.has_value()) << "failed to open the HTTP/2 session";
+    ASSERT_NE(*stream_id, UINT32_MAX) << "the health check took the send-failure branch instead of creating a stream";
 
     std::unique_lock l(this->guard);
     ASSERT_TRUE(this->cv.wait_for(l, 5s, [this] {
