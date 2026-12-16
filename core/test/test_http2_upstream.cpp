@@ -40,6 +40,7 @@ TEST(Http2UpstreamTest, SkippedOnWindows) {
 #include "common/logger.h"
 #include "common/socket_address.h"
 #include "http2_upstream.h"
+#include "net/http_session.h"
 #include "net/network_manager.h"
 #include "vpn/event_loop.h"
 #include "vpn/internal/vpn_client.h"
@@ -71,6 +72,10 @@ static int tcp_listen(uint16_t *out_port) {
 }
 
 namespace ag {
+
+// Discards HTTP session events: the tests only need the session to accept outgoing requests.
+static void ignore_http_event(void *, HttpEventId, void *) {
+}
 
 class Http2UpstreamTest : public ::testing::Test {
 public:
@@ -179,9 +184,42 @@ public:
         }
     }
 
+    /**
+     * Open a minimal HTTP/2 session that accepts outgoing requests and start a health check.
+     */
+    bool start_health_check(bool need_result) {
+        struct Context {
+            Http2UpstreamTest *self;
+            bool need_result;
+            bool session_opened;
+        } ctx{this, need_result, false};
+        bool dispatched = vpn_event_loop_dispatch_sync(
+                this->ev_loop.get(),
+                [](void *arg) {
+                    auto *ctx = (Context *) arg;
+                    HttpSessionParams params = {
+                            .id = 0,
+                            .handler = {ignore_http_event, nullptr},
+                            .stream_window_size = 131072,
+                            .version = HTTP_VER_2_0,
+                    };
+                    ctx->self->upstream->m_session.reset(http_session_open(&params));
+                    ctx->session_opened = ctx->self->upstream->m_session != nullptr;
+                    if (ctx->session_opened) {
+                        ctx->self->upstream->do_health_check(ctx->need_result);
+                    }
+                },
+                &ctx);
+        return dispatched && ctx.session_opened;
+    }
+
     static void server_handler(void *arg, ServerEvent what, void *) {
         auto *self = (Http2UpstreamTest *) arg;
-        self->last_server_event = what;
+        {
+            std::scoped_lock l(self->guard);
+            self->last_server_event = what;
+        }
+        self->cv.notify_all();
     }
 };
 
@@ -218,8 +256,27 @@ TEST_F(Http2UpstreamTest, IdleEndpointClose) {
 
     this->drive_readable_event();
 
-    EXPECT_EQ(this->last_server_event, SERVER_EVENT_SESSION_CLOSED)
-            << "an idle endpoint EOF was not handled by the upstream";
+    std::optional<ServerEvent> event;
+    {
+        std::scoped_lock l(this->guard);
+        event = this->last_server_event;
+    }
+    EXPECT_EQ(event, SERVER_EVENT_SESSION_CLOSED) << "an idle endpoint EOF was not handled by the upstream";
+}
+
+// A periodic health check passes `need_result = false`, and its timeout must be reported as a
+// regular server error rather than a fatal `SERVER_EVENT_HEALTH_CHECK_ERROR`.
+TEST_F(Http2UpstreamTest, PeriodicHealthCheckTimeoutIsNotFatal) {
+    this->vpn->upstream_config.health_check_timeout = 20ms;
+
+    ASSERT_TRUE(this->start_health_check(/*need_result=*/false)) << "failed to start the health check";
+
+    std::unique_lock l(this->guard);
+    ASSERT_TRUE(this->cv.wait_for(l, 5s, [this] {
+        return this->last_server_event.has_value();
+    })) << "the health check timeout did not produce a server event";
+    EXPECT_EQ(*this->last_server_event, SERVER_EVENT_ERROR)
+            << "a periodic health check timeout must not be reported as fatal";
 }
 
 // Counts every SSL object that BoringSSL frees. BoringSSL calls `free_func` for each SSL object
