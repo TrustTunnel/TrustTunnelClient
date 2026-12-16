@@ -22,6 +22,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Fixed a VPN connection drop when a periodic HTTP/2 health check timed out on a secondary upstream session.
+
 ### Security
 
 ## [1.3.2-rc.3] - 2026-12-14
