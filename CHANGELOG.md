@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - Added the Linux platform adapter C API library (`libtrusttunnel.a`, `include/trusttunnel/trusttunnel.h`) with `start`/`stop` and `start_ex`/`stop_ex` operations, VPN state callbacks, and JSON connection-info events.
+- Added the Linux adapter SDK packaging: `platform/linux/scripts/build_and_package.sh` produces the `trusttunnel-client-linux-<version>-<arch>.zip` artifact, `scripts/verify_package.sh` unpacks it and links/runs a consumer against the installed package, and the `Deploy Linux library` workflow builds and uploads it.
 
 ### Changed
 
