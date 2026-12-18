@@ -171,7 +171,7 @@ void Daemon::authorize(PendingRequest &pending) {
 void Daemon::perform(PendingRequest &pending) {
     if (pending.is_start) {
         if (m_vpn != nullptr && m_state != VPN_SS_DISCONNECTED) {
-            dbglog(g_logger, "Rejecting Start: the session is already running");
+            warnlog(g_logger, "Rejecting Start: the session is already running");
             reply_error(pending.request, ERROR_ALREADY_RUNNING, "The VPN session is already running");
             m_pending.reset();
             return;
@@ -188,7 +188,7 @@ void Daemon::perform(PendingRequest &pending) {
     }
 
     if (m_vpn == nullptr) {
-        dbglog(g_logger, "Rejecting Stop: no session is running");
+        warnlog(g_logger, "Rejecting Stop: no session is running");
         reply_error(pending.request, ERROR_NOT_RUNNING, "No VPN session is running");
         m_pending.reset();
         return;
@@ -460,7 +460,7 @@ int Daemon::on_polkit_result(sd_bus_message *reply, void *userdata, sd_bus_error
         const char *name = ret_error != nullptr && ret_error->name != nullptr ? ret_error->name : ERROR_ACCESS_DENIED;
         const char *message =
                 ret_error != nullptr && ret_error->message != nullptr ? ret_error->message : "Polkit check failed";
-        warnlog(g_logger, "Denying access: the Polkit call returned no reply");
+        warnlog(g_logger, "Denying access: the Polkit call returned no reply: {}: {}", name, message);
         self->reply_error(pending->request, name, message);
         self->m_pending.reset();
         return 1;
@@ -646,11 +646,10 @@ int Daemon::on_bridge_event(sd_event_source *, int, uint32_t) {
     }
 }
 
-int Daemon::on_signal(sd_event_source *, const struct signalfd_siginfo *, void *userdata) {
-    auto *self = static_cast<Daemon *>(userdata);
+int Daemon::on_signal(sd_event_source *, const struct signalfd_siginfo *) {
     // Do not touch the session or the bus here: the teardown runs on the loop thread right after
     // sd_event_loop() returns, where it can wait for the worker and flush final signals
-    sd_event_exit(self->m_event, 0);
+    sd_event_exit(m_event, 0);
     return 0;
 }
 
@@ -695,7 +694,7 @@ int Daemon::on_bridge_event_cb(sd_event_source *source, int fd, uint32_t revents
 }
 
 int Daemon::on_signal_cb(sd_event_source *source, const struct signalfd_siginfo *si, void *userdata) {
-    return static_cast<Daemon *>(userdata)->on_signal(source, si, userdata);
+    return static_cast<Daemon *>(userdata)->on_signal(source, si);
 }
 
 // ---------------------------------------------------------------------------

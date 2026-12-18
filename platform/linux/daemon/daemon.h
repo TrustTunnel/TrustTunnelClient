@@ -90,7 +90,7 @@ private:
     int on_bridge_event(sd_event_source *source, int fd, uint32_t revents);
     /// Dispatch a worker completion marker; runs on the loop thread
     void handle_worker_result(WorkerResult result);
-    int on_signal(sd_event_source *source, const struct signalfd_siginfo *si, void *userdata);
+    int on_signal(sd_event_source *source, const struct signalfd_siginfo *si);
     /// Cancel the in-flight Polkit call; `m_pending` stays alive until it is reset
     void cancel_pending_calls();
     /// Log a startup failure, release the partially initialized resources and return the exit code
