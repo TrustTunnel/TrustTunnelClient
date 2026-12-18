@@ -60,3 +60,20 @@ directory (`lib/cmake/...`, or `lib64/cmake/...` on distributions that default t
 The library is static because its Conan dependencies are built without `-fPIC`; link it into
 your executable and provide those transitive dependencies (Thread, libevent,
 nghttp2, dns-libs, OpenSSL, and so on).
+
+## Packaging
+
+The adapter is shipped as a `trusttunnel-client-linux-<version>-<arch>.zip` SDK artifact:
+
+```text
+trusttunnel-client-linux-<version>-<arch>/
+├── include/trusttunnel/trusttunnel.h
+├── lib/libtrusttunnel.a
+├── lib/cmake/TrustTunnelClientLinux/TrustTunnelClientLinuxConfig.cmake
+└── LICENSE
+```
+
+Build and verify it with `scripts/build_and_package.sh` and `scripts/verify_package.sh`. The CI
+workflow (`.github/workflows/deploy-linux.yml`) uploads the zip as an artifact and, on the
+internal repository, publishes it to the GitHub Packages Maven layout under
+`com.adguard.trusttunnel:trusttunnel-client-linux`.
