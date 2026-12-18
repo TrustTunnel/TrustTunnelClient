@@ -1,0 +1,22 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+  "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<node>
+  <interface name="com.adguard.TrustTunnel.Vpn1">
+    <!-- Methods -->
+    <method name="Start">
+      <arg name="toml_config" type="s" direction="in"/>
+    </method>
+    <method name="Stop"/>
+    <method name="GetState">
+      <arg name="state" type="i" direction="out"/>
+    </method>
+
+    <!-- Signals. StateChanged is broadcast; ConnectionInfo is sent only to the Start initiator. -->
+    <signal name="StateChanged">
+      <arg name="state" type="i"/>
+    </signal>
+    <signal name="ConnectionInfo">
+      <arg name="json" type="s"/>
+    </signal>
+  </interface>
+</node>
