@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cassert>
 #include <numeric>
+#include <vector>
 
 #include <magic_enum/magic_enum.hpp>
 
@@ -265,6 +266,21 @@ void UpstreamMultiplexer::close_upstream(int upstream_id) {
 
     m_upstreams_pool.erase(it);
 
+    // The child never saw the requests queued during session setup. Complete them on both
+    // normal closure and error. Detach all matching IDs before calling back into the tunnel.
+    std::vector<uint64_t> failed;
+    std::erase_if(m_pending_connections, [&](const auto &entry) {
+        if (entry.second.upstream_id != upstream_id) {
+            return false;
+        }
+        failed.push_back(entry.first);
+        return true;
+    });
+    for (uint64_t conn_id : failed) {
+        ServerError event = {conn_id, {utils::AG_ECONNREFUSED, "Session closed"}};
+        this->handler.func(this->handler.arg, SERVER_EVENT_ERROR, &event);
+    }
+
     log_mux(this, dbg, "Remaining upstreams={}, connections={}, pending connections={}", m_upstreams_pool.size(),
             m_connections.size(), m_pending_connections.size());
     if (!m_upstreams_pool.empty()) {
@@ -316,21 +332,9 @@ void UpstreamMultiplexer::child_upstream_handler(void *arg, ServerEvent what, vo
             }
         }
         break;
-    case SERVER_EVENT_SESSION_CLOSED: {
-        for (auto i = mux->m_pending_connections.begin(); i != mux->m_pending_connections.end();) {
-            const PendingConnection *conn = &i->second;
-            if (conn->upstream_id == ctx->id) {
-                ServerError err_event = {i->first, {ag::utils::AG_ECONNREFUSED, "Session closed"}};
-                mux->handler.func(mux->handler.arg, SERVER_EVENT_ERROR, &err_event);
-                i = mux->m_pending_connections.erase(i);
-            } else {
-                ++i;
-            }
-        }
-
+    case SERVER_EVENT_SESSION_CLOSED:
         mux->close_upstream(ctx->id);
         break;
-    }
     case SERVER_EVENT_CONNECTION_CLOSED: {
         uint64_t id = *(uint64_t *) data;
         assert(mux->m_connections.count(id) != 0);

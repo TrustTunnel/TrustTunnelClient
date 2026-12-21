@@ -22,6 +22,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Requests waiting for a new HTTP/2 session now receive an error if that session fails to open while another session is still active.
+
 ### Security
 
 ## [1.3.2-rc.3] - 2026-12-14
