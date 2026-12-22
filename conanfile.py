@@ -36,9 +36,7 @@ class VpnLibsConan(ConanFile):
     exports_sources = patch_files
 
     def requirements(self):
-        # TODO: Replace the dns-libs snapshot with the version from master after
-        # https://github.com/AdGuardSoftwareLimited/dns-libs/pull/98 is merged.
-        self.requires("dns-libs/2.11.2-3-gb84d106b@adguard/oss", transitive_headers=True)
+        self.requires("dns-libs/2.11.2-2-gd677591c@adguard/oss", transitive_headers=True)
         self.requires("native_libs_common/8.2.5@adguard/oss", transitive_headers=True)
 
         self.requires("brotli/1.2.1", transitive_headers=True)
