@@ -8,7 +8,6 @@
 #include <filesystem>
 #include <fstream>
 #include <openssl/rand.h>
-#include <openssl/sha.h>
 #include <set>
 #include <span>
 #include <tuple>
@@ -634,85 +633,13 @@ public:
         }
         m_list.emplace_front(std::move(session));
     }
-    DeclPtr<SSL_SESSION, &SSL_SESSION_free> pop() const {
-        while (!m_list.empty()) {
-            auto session = std::move(m_list.front());
-            m_list.pop_front();
-            if (session && check_session_timings(session.get())) {
-                return session;
-            }
-        }
-        return nullptr;
-    }
     const auto &list() const {
         return m_list;
-    }
-    size_t size() const {
-        return m_list.size();
     }
 };
 
 static std::mutex g_session_cache_mutex;
 static LruCache<std::string, SessionAccumulator> g_session_cache;
-
-static std::string session_cache_key(std::string_view sni, bool quic) {
-    uint8_t sni_hash[SHA256_DIGEST_LENGTH];
-    SHA256((unsigned char *) sni.data(), sni.length(), sni_hash);
-
-    std::string key;
-    key.reserve(SHA256_DIGEST_LENGTH * 2 + 1);
-
-    static constexpr char hex[] = "0123456789ABCDEF";
-    for (size_t i = 0; i != sizeof(sni_hash); i++) {
-        key += hex[sni_hash[i] >> 4];
-        key += hex[sni_hash[i] & 0x0f];
-    }
-
-    key += quic ? "Q" : "T";
-
-    return key;
-}
-
-static int cache_session(SSL *ssl, SSL_SESSION *session, bool quic) {
-    std::lock_guard l{g_session_cache_mutex};
-    if (const char *hostname = SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name)) {
-        auto key = session_cache_key(hostname, quic);
-        if (auto accum = g_session_cache.get(key)) {
-            accum->insert(DeclPtr<SSL_SESSION, &SSL_SESSION_free>{session});
-            dbglog(g_logger, "{} sessions remaining for SNI: {}, QUIC: {}", accum->list().size(), hostname, quic);
-        } else {
-            SessionAccumulator session_accum;
-            session_accum.insert(DeclPtr<SSL_SESSION, &SSL_SESSION_free>{session});
-            dbglog(g_logger, "{} sessions remaining for SNI: {}, QUIC: {}", session_accum.list().size(), hostname,
-                    quic);
-            g_session_cache.insert(key, std::move(session_accum));
-        }
-        return 1;
-    }
-    return 0;
-}
-
-static int cache_session_quic_cb(SSL *ssl, SSL_SESSION *session) {
-    return cache_session(ssl, session, /*quic*/ true);
-}
-
-static int cache_session_tcp_cb(SSL *ssl, SSL_SESSION *session) {
-    return cache_session(ssl, session, /*quic*/ false);
-}
-
-static DeclPtr<SSL_SESSION, &SSL_SESSION_free> pop_session_from_cache(const std::string &sni, bool quic) {
-    auto key = session_cache_key(sni, quic);
-    std::lock_guard l{g_session_cache_mutex};
-    if (auto it = g_session_cache.get(key)) {
-        auto session = it->pop();
-        dbglog(g_logger, "{} sessions remaining for SNI: {}, QUIC: {}", it->list().size(), sni, quic);
-        if (it->size() == 0) {
-            g_session_cache.erase(key);
-        }
-        return session;
-    }
-    return nullptr;
-}
 
 class SessionStorage {
 public:
@@ -947,10 +874,9 @@ std::variant<SslPtr, std::string> make_ssl(int (*verification_callback)(X509_STO
         U8View tls_client_random_mask, U8View tls_client_random_auth_key, ag::tls::TlsClientProfile profile) {
     bool quic = type == MSPT_NGTCP2;
 
-    // Session resumption persistence stays in the client;
-    // the shared factory only needs the new-session callback and, if any, a session to resume.
-    // The popped session must outlive the make_ssl() call: SSL_set_session() up-refs it.
-    auto resume_session = pop_session_from_cache(sni, quic);
+    // A resumed session does not present the certificate. This SSL is verified
+    // here, or handed off after its ClientHello has already been sent, so it
+    // must not resume or store one.
 
     // auth-key mode takes priority over the raw tls_client_random/mask: derive the full
     // 32-byte ClientRandom from the key and the SNI and feed it to the shared
@@ -994,8 +920,8 @@ std::variant<SslPtr, std::string> make_ssl(int (*verification_callback)(X509_STO
             .tls_client_random = client_random,
             .tls_client_random_mask = client_random_mask,
             .endpoint_data = endpoint_data,
-            .new_session_cb = quic ? cache_session_quic_cb : cache_session_tcp_cb,
-            .resume_session = resume_session.get(),
+            .new_session_cb = nullptr,
+            .resume_session = nullptr,
     };
 
     auto result = ag::tls::make_ssl(params);
