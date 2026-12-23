@@ -8,14 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- Added the Linux platform adapter C API library (`libtrusttunnel.a`, `include/trusttunnel/trusttunnel.h`) with `start`/`stop` and `start_ex`/`stop_ex` operations, VPN state callbacks, and JSON connection-info events.
-
 ### Changed
-
-- `dns-libs` is updated to the version with `libevent` 2.1.13.
-- `libevent` is updated from `2.1.11` to `2.1.13`.
-- `native_libs_common` is updated from `8.2.3` to `8.2.5`.
-- `zlib` is updated from `1.3.1` to `1.4`.
 
 ### Deprecated
 
@@ -24,6 +17,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 ### Security
+
+## [1.3.2-rc.4] - 2026-12-23
+
+### Added
+
+- Added the Linux platform adapter C API library (`libtrusttunnel.a`, `include/trusttunnel/trusttunnel.h`) with `start`/`stop` and `start_ex`/`stop_ex` operations, VPN state callbacks, and JSON connection-info events.
+
+### Changed
+
+- `dns-libs` is updated to the version with `libevent` 2.1.13.
+- `libevent` is updated from `2.1.11` to `2.1.13`.
+- `native_libs_common` is updated from `8.2.3` to `8.2.5`.
+- `zlib` is updated from `1.3.1` to `1.4`.
 
 ## [1.3.2-rc.3] - 2026-12-14
 
@@ -605,7 +611,8 @@ For this purpose, new event `VPN_EVENT_CONNECTION_INFO` was introduced in `VpnEv
 
 - VpnLibs is now open-source.
 
-[Unreleased]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.2-rc.3...HEAD
+[Unreleased]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.2-rc.4...HEAD
+[1.3.2-rc.4]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.2-rc.3...v1.3.2-rc.4
 [1.3.2-rc.3]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.2-rc.2...v1.3.2-rc.3
 [1.3.2-rc.2]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.2-rc.1...v1.3.2-rc.2
 [1.3.2-rc.1]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.0...v1.3.2-rc.1
