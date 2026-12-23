@@ -66,11 +66,18 @@ protected:
     DeclPtr<VpnEventLoop, &vpn_event_loop_destroy> ev_loop{vpn_event_loop_create()};
     VpnClient vpn;
     int events = 0;
+    std::unordered_multiset<uint64_t> failed_connections;
     size_t upstreams_num = 0; // 0 means the default number
 
-    static void upstream_handler(void *arg, ServerEvent what, void *) {
+    static void upstream_handler(void *arg, ServerEvent what, void *data) {
         auto *test = (UpstreamMuxTest *) arg;
         test->events |= 1 << what;
+        if (what == SERVER_EVENT_ERROR) {
+            const auto *event = static_cast<const ServerError *>(data);
+            if (event->id != NON_ID) {
+                test->failed_connections.insert(event->id);
+            }
+        }
     }
 
     void SetUp() override {
@@ -162,7 +169,7 @@ protected:
         handler->func(handler->arg, SERVER_EVENT_CONNECTION_OPENED, &conn_id);
     }
 
-    void close_connection(int upstream_id, uint64_t conn_id) {
+    static void close_connection(int upstream_id, uint64_t conn_id) {
         ASSERT_EQ(g_upstreams.count(upstream_id), 1) << upstream_id;
         ASSERT_EQ(g_upstreams[upstream_id].connections.erase(conn_id), 1) << conn_id;
 
@@ -184,7 +191,7 @@ protected:
         g_upstreams.erase(upstream_id);
     }
 
-    void close_upstream_silent(int upstream_id) {
+    static void close_upstream_silent(int upstream_id) {
         ASSERT_EQ(g_upstreams.count(upstream_id), 1) << upstream_id;
 
         while (!g_upstreams[upstream_id].connections.empty()) {
@@ -213,8 +220,7 @@ bool TestUpstream::open_session(std::optional<Millis>) {
     return UpstreamMuxTest::g_open_session_result;
 }
 void TestUpstream::close_session() {
-    auto *test = (UpstreamMuxTest *) this->handler.arg;
-    test->close_upstream_silent(m_id);
+    UpstreamMuxTest::close_upstream_silent(m_id);
 }
 bool TestUpstream::open_connection(uint64_t conn_id, const TunnelAddressPair *, int, std::string_view) {
     return UpstreamMuxTest::g_upstreams[m_id].connections.emplace(conn_id).second;
@@ -329,6 +335,43 @@ TEST_F(UpstreamMuxTest, LeastLoaded) {
             ASSERT_EQ(g_upstreams[id_1].connections.size(), g_upstreams[id_2].connections.size());
         }
     }
+}
+
+TEST_F(UpstreamMuxTest, FailOnlyRequestsQueuedOnFailedSession) {
+    constexpr size_t THRESHOLD = UpstreamMultiplexer::NEW_UPSTREAM_CONNECTIONS_NUM_THRESHOLD;
+    const int first = g_upstreams.begin()->first;
+    for (size_t i = 0; i < THRESHOLD; ++i) {
+        ASSERT_NO_FATAL_FAILURE(open_connection());
+    }
+    const auto active = g_upstreams.at(first).connections;
+
+    std::unordered_multiset<uint64_t> expected;
+    for (size_t i = 0; i < THRESHOLD; ++i) {
+        const uint64_t id = initiate_connection();
+        ASSERT_NE(id, NON_ID);
+        expected.insert(id);
+    }
+    ASSERT_EQ(g_upstreams.size(), 2);
+    const int second = std::find_if(g_upstreams.begin(), g_upstreams.end(), [first](const auto &entry) {
+        return entry.first != first;
+    })->first;
+    const uint64_t other = initiate_connection();
+    ASSERT_NE(other, NON_ID);
+    ASSERT_EQ(g_upstreams.size(), 3);
+
+    ASSERT_NO_FATAL_FAILURE(notify_session_error(second, VPN_EC_ERROR));
+    EXPECT_EQ(failed_connections, expected);
+    EXPECT_FALSE(is_raised(SERVER_EVENT_SESSION_CLOSED));
+    ASSERT_EQ(g_upstreams.size(), 2);
+    EXPECT_EQ(g_upstreams.at(first).connections, active);
+
+    const int third = std::find_if(g_upstreams.begin(), g_upstreams.end(), [first](const auto &entry) {
+        return entry.first != first;
+    })->first;
+    ASSERT_NO_FATAL_FAILURE(notify_session_opened(third));
+    EXPECT_EQ(g_upstreams.at(third).connections.count(other), 1);
+    vpn.endpoint_upstream->close_session();
+    EXPECT_EQ(failed_connections, expected);
 }
 
 // Check that the session closed event is not raised after a non-fatal error on some (but not all) upstreams
