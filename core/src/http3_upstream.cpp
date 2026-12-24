@@ -66,10 +66,12 @@ bool Http3Upstream::TcpConnection::has_unread_data() const {
     return this->unread_data != nullptr && this->unread_data->size() > 0;
 }
 
-Http3Upstream::Http3Upstream(int id, const VpnUpstreamProtocolConfig &protocol_config)
-        : ServerUpstream(id, protocol_config)
+Http3Upstream::Http3Upstream(
+        const VpnUpstreamProtocolConfig &protocol_config, int id, VpnClient *vpn, ServerHandler handler)
+        : MultiplexableUpstream(protocol_config, id, vpn, handler)
         , m_udp_mux({this, mux_send_connect_request_callback, mux_send_data_callback, mux_consume_callback})
-        , m_icmp_mux({this, mux_send_connect_request_callback, mux_send_data_callback, mux_consume_callback}) {
+        , m_icmp_mux({this, mux_send_connect_request_callback, mux_send_data_callback, mux_consume_callback})
+        , m_credentials(make_credentials(vpn->upstream_config.username, vpn->upstream_config.password)) {
 #if 0
     quiche_enable_debug_logging(
             [] (const char *line, void *) {
@@ -81,21 +83,6 @@ Http3Upstream::Http3Upstream(int id, const VpnUpstreamProtocolConfig &protocol_c
 }
 
 Http3Upstream::~Http3Upstream() = default;
-
-bool Http3Upstream::init(VpnClient *vpn, ServerHandler handler) {
-    if (!this->ServerUpstream::init(vpn, handler)) {
-        log_upstream(this, err, "Failed to initialize base upstream");
-        deinit();
-        return false;
-    }
-
-    m_credentials = make_credentials(vpn->upstream_config.username, vpn->upstream_config.password);
-
-    return true;
-}
-
-void Http3Upstream::deinit() {
-}
 
 bool Http3Upstream::open_session(std::optional<Millis>) {
     if (m_state != H3US_IDLE) {
@@ -322,6 +309,7 @@ void Http3Upstream::close_session() {
     m_close_connections_task_id.reset();
     m_post_receive_task_id.reset();
     m_flush_error_task_id.reset();
+    m_health_check_error_task_id.reset();
     m_health_check_info.reset();
     m_idle_timeout_at_ns.reset();
     m_close_on_idle_task_id.reset();
@@ -331,16 +319,16 @@ void Http3Upstream::close_session() {
     log_upstream(this, dbg, "Done");
 }
 
-uint64_t Http3Upstream::open_connection(const TunnelAddressPair *addr, int proto, std::string_view app_name) {
+bool Http3Upstream::open_connection(
+        uint64_t conn_id, const TunnelAddressPair *addr, int proto, std::string_view app_name) {
     if (m_state != H3US_ESTABLISHED) {
         log_upstream(this, err, "Invalid upstream state: {}", magic_enum::enum_name(m_state));
         assert(0);
         return false;
     }
 
-    uint64_t conn_id = this->vpn->upstream_conn_id_generator.get();
     if (proto == IPPROTO_UDP) {
-        return m_udp_mux.open_connection(conn_id, addr, app_name) ? conn_id : NON_ID;
+        return m_udp_mux.open_connection(conn_id, addr, app_name);
     }
 
     auto [stream_id, is_retriable] = this->send_connect_request(&addr->dst, app_name);
@@ -348,16 +336,16 @@ uint64_t Http3Upstream::open_connection(const TunnelAddressPair *addr, int proto
         TcpConnection *conn = &m_tcp_connections[conn_id];
         conn->stream_id = stream_id.value();
         m_tcp_conn_by_stream_id[stream_id.value()] = conn_id;
-        return conn_id;
+        return true;
     }
 
     if (is_retriable) {
         log_conn(this, conn_id, dbg, "Couldn't send connect request immediately but still can try later");
         m_retriable_tcp_requests[conn_id] = {addr->dst, std::string(app_name)};
-        return conn_id;
+        return true;
     }
 
-    return NON_ID;
+    return false;
 }
 
 void Http3Upstream::close_connection(uint64_t conn_id, bool graceful, bool async) {
@@ -467,7 +455,11 @@ void Http3Upstream::update_flow_control(uint64_t id, TcpFlowCtrlInfo info) {
     }
 }
 
-void Http3Upstream::do_health_check() {
+size_t Http3Upstream::connections_num() const {
+    return m_tcp_connections.size() + m_retriable_tcp_requests.size() + m_udp_mux.connections_num();
+}
+
+void Http3Upstream::do_health_check(bool need_result) {
     m_health_check_info.reset(); // Forget about the current health check.
 
     // FIXME: AG-8909
@@ -480,13 +472,17 @@ void Http3Upstream::do_health_check() {
                                 this,
                                 [](void *arg, TaskId) {
                                     auto *self = (Http3Upstream *) arg;
+                                    bool need_result = self->m_health_check_info.has_value()
+                                            ? self->m_health_check_info->need_result
+                                            : true;
                                     self->close_stream(*self->m_health_check_info->stream_id, H3_REQUEST_CANCELLED);
                                     self->m_health_check_info.reset();
                                     VpnError e = {VPN_EC_ERROR, "No HTTP3 session"};
-                                    self->handler.func(self->handler.arg, SERVER_EVENT_HEALTH_CHECK_ERROR, &e);
+                                    self->report_health_check_error(need_result, e);
                                 },
                         },
                         {}),
+                .need_result = need_result,
         };
         return;
     }
@@ -500,26 +496,34 @@ void Http3Upstream::do_health_check() {
                                 this,
                                 [](void *arg, TaskId) {
                                     auto *self = (Http3Upstream *) arg;
+                                    bool need_result = self->m_health_check_info.has_value()
+                                            ? self->m_health_check_info->need_result
+                                            : true;
                                     self->close_stream(*self->m_health_check_info->stream_id, H3_REQUEST_CANCELLED);
                                     self->m_health_check_info.reset();
                                     VpnError e = {VPN_EC_ERROR, "Health check has timed out"};
-                                    self->handler.func(self->handler.arg, SERVER_EVENT_HEALTH_CHECK_ERROR, &e);
+                                    self->report_health_check_error(need_result, e);
                                 },
                         },
                         this->vpn->upstream_config.health_check_timeout),
+                .need_result = need_result,
         };
         return;
     }
 
     if (is_retriable) {
-        HealthCheckInfo &info = m_health_check_info.emplace(HealthCheckInfo{});
+        HealthCheckInfo &info = m_health_check_info.emplace(HealthCheckInfo{.need_result = need_result});
         info.retry_task_id = event_loop::schedule(this->vpn->parameters.ev_loop,
                 {
                         this,
                         [](void *arg, TaskId) {
                             auto *self = (Http3Upstream *) arg;
-                            self->m_health_check_info->retry_task_id.release();
-                            self->do_health_check();
+                            bool need_result = true;
+                            if (self->m_health_check_info.has_value()) {
+                                need_result = self->m_health_check_info->need_result;
+                                self->m_health_check_info->retry_task_id.release();
+                            }
+                            self->do_health_check(need_result);
                         },
                 },
                 this->vpn->upstream_config.health_check_timeout / 10);
@@ -533,14 +537,27 @@ void Http3Upstream::do_health_check() {
                             this,
                             [](void *arg, TaskId) {
                                 auto *self = (Http3Upstream *) arg;
+                                bool need_result = self->m_health_check_info.has_value()
+                                        ? self->m_health_check_info->need_result
+                                        : true;
                                 self->close_stream(*self->m_health_check_info->stream_id, H3_REQUEST_CANCELLED);
                                 self->m_health_check_info.reset();
                                 VpnError e = {VPN_EC_ERROR, "Failed to send health check request"};
-                                self->handler.func(self->handler.arg, SERVER_EVENT_HEALTH_CHECK_ERROR, &e);
+                                self->report_health_check_error(need_result, e);
                             },
                     },
                     {}),
+            .need_result = need_result,
     };
+}
+
+void Http3Upstream::report_health_check_error(bool need_result, VpnError error) {
+    if (need_result) {
+        this->handler.func(this->handler.arg, SERVER_EVENT_HEALTH_CHECK_ERROR, &error);
+    } else {
+        ServerError err_event = {NON_ID, error};
+        this->handler.func(this->handler.arg, SERVER_EVENT_ERROR, &err_event);
+    }
 }
 
 void Http3Upstream::cancel_health_check() {
@@ -790,7 +807,15 @@ void Http3Upstream::on_stream_closed(void *arg, uint64_t stream_id, int error_co
             stream_close_code = H3_NO_ERROR;
         } else {
             // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
-            self->handler.func(self->handler.arg, SERVER_EVENT_HEALTH_CHECK_ERROR, &self->m_health_check_info->error);
+            bool need_result = self->m_health_check_info->need_result;
+            VpnError error = self->m_health_check_info->error;
+            // nghttp3 is still on this stack. A spare session is closed from the
+            // error event, so report only after this callback returns.
+            self->m_health_check_error_task_id =
+                    event_loop::submit(self->vpn->parameters.ev_loop, [self, need_result, error] {
+                        self->m_health_check_error_task_id.release();
+                        self->report_health_check_error(need_result, error);
+                    });
         }
         self->m_health_check_info.reset();
     } else if (auto [conn_id, conn] = self->get_tcp_conn_by_stream_id(stream_id); conn == nullptr) {
