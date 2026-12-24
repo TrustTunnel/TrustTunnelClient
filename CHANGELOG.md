@@ -16,6 +16,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Applying a subscription for the first time now fills the endpoint `name` and `dns_upstreams` from the subscription response when they are not already set; later refreshes keep local values, so subscription-only servers created through the platform adapters get the name and DNS servers returned by the subscription while preserving user edits.
+
 ### Security
 
 ## [1.3.2-rc.4] - 2026-12-23

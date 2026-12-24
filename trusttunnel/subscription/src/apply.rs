@@ -232,6 +232,44 @@ url = "https://u:p@old.example.com/subscription"
     }
 
     #[test]
+    fn fills_unset_creation_only_fields_on_first_fetch() {
+        let endpoint = "[endpoint]\n[endpoint.subscription]\nurl = \"https://u:p@h/s\"\n";
+        let mut doc: serde_json::Value = serde_json::from_str(&body()).unwrap();
+        doc["name"] = serde_json::json!("Subscription Name");
+        doc["dns_upstreams"] = serde_json::json!(["tls://9.9.9.9"]);
+        let outcome = apply_endpoint_at(endpoint, &doc.to_string(), &fixed_now).unwrap();
+        let doc: toml_edit::Document = outcome.parse().unwrap();
+        assert_eq!(doc["endpoint"]["name"].as_str(), Some("Subscription Name"));
+        assert_eq!(
+            doc["endpoint"]["dns_upstreams"]
+                .as_array()
+                .unwrap()
+                .get(0)
+                .and_then(|item| item.as_str()),
+            Some("tls://9.9.9.9")
+        );
+    }
+
+    #[test]
+    fn subsequent_refresh_ignores_creation_only_fields() {
+        let endpoint = "[endpoint]\n[endpoint.subscription]\nurl = \"https://u:p@h/s\"\nlast_fetched_at = \"2026-01-01T00:00:00Z\"\n";
+        let mut doc: serde_json::Value = serde_json::from_str(&body()).unwrap();
+        doc["name"] = serde_json::json!("Subscription Name");
+        doc["dns_upstreams"] = serde_json::json!(["tls://9.9.9.9"]);
+        let outcome = apply_endpoint_at(endpoint, &doc.to_string(), &fixed_now).unwrap();
+        let doc: toml_edit::Document = outcome.parse().unwrap();
+        assert_eq!(doc["endpoint"]["name"].as_str(), Some(""));
+        assert!(doc["endpoint"]["dns_upstreams"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            doc["endpoint"]["subscription"]["last_fetched_at"].as_str(),
+            Some("2026-07-28T12:00:00Z")
+        );
+    }
+
+    #[test]
     fn applies_when_the_endpoint_table_is_implicit() {
         let endpoint = "[endpoint.subscription]\nurl = \"https://u:p@h/s\"\n";
         let outcome = apply_endpoint_at(endpoint, &body(), &fixed_now).unwrap();
