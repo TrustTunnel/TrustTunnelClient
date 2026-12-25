@@ -6,23 +6,17 @@
 // with a deleted `TcpSocket` when it flushes pending output after `tcp_socket_destroy()`.
 
 #ifdef _WIN32
-
-// The test drives POSIX sockets directly; port it to a portable socket layer before enabling it here.
-#include <gtest/gtest.h>
-
-TEST(TcpSocketTest, SkippedOnWindows) {
-    GTEST_SKIP() << "the test drives POSIX sockets directly";
-}
-
+#include <winsock2.h>
 #else
-
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
+#endif
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -30,6 +24,7 @@ TEST(TcpSocketTest, SkippedOnWindows) {
 #include <thread>
 #include <vector>
 
+#include <event2/util.h>
 #include <openssl/evp.h>
 #include <openssl/ssl.h>
 #include <openssl/x509.h>
@@ -50,25 +45,44 @@ static constexpr auto WAIT_TIMEOUT = 10s;
 // Small kernel socket buffers, so that most of the test data stays in the bufferevents.
 static constexpr int SOCKET_BUFFER_SIZE = 16 * 1024;
 
+static void set_int_option(evutil_socket_t fd, int name, int value) {
+    setsockopt(fd, SOL_SOCKET, name, (const char *) &value, sizeof(value));
+}
+
+static int get_int_option(evutil_socket_t fd, int name) {
+    int value = 0;
+    ev_socklen_t len = sizeof(value);
+    getsockopt(fd, SOL_SOCKET, name, (char *) &value, &len);
+    return value;
+}
+
+static void set_recv_timeout(evutil_socket_t fd, std::chrono::seconds timeout) {
+#ifdef _WIN32
+    DWORD value = DWORD(std::chrono::milliseconds{timeout}.count());
+#else
+    timeval value = {.tv_sec = time_t(timeout.count()), .tv_usec = 0};
+#endif
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, (const char *) &value, sizeof(value));
+}
+
 // Create a listening socket bound to an arbitrary loopback port.
-static int tcp_listen(uint16_t *out_port) {
-    int fd = ::socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) {
-        return -1;
+static evutil_socket_t tcp_listen(uint16_t *out_port) {
+    evutil_socket_t fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (fd == EVUTIL_INVALID_SOCKET) {
+        return EVUTIL_INVALID_SOCKET;
     }
-    int one = 1;
-    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    evutil_make_listen_socket_reuseable(fd);
     // An accepted socket inherits the receive buffer size of the listening socket.
-    setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &SOCKET_BUFFER_SIZE, sizeof(SOCKET_BUFFER_SIZE));
+    set_int_option(fd, SO_RCVBUF, SOCKET_BUFFER_SIZE);
     sockaddr_in sa = {};
     sa.sin_family = AF_INET;
     sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     sa.sin_port = 0;
     if (0 != ::bind(fd, (sockaddr *) &sa, sizeof(sa)) || 0 != ::listen(fd, 1)) {
-        ::close(fd);
-        return -1;
+        evutil_closesocket(fd);
+        return EVUTIL_INVALID_SOCKET;
     }
-    socklen_t len = sizeof(sa);
+    ev_socklen_t len = sizeof(sa);
     getsockname(fd, (sockaddr *) &sa, &len);
     *out_port = ntohs(sa.sin_port);
     return fd;
@@ -110,12 +124,12 @@ class TcpSocketTest : public ::testing::Test {
 protected:
     DeclPtr<VpnEventLoop, &vpn_event_loop_destroy> m_loop{vpn_event_loop_create()};
     SocketManager *m_socket_manager = socket_manager_create();
-    DeclPtr<SSL_CTX, &SSL_CTX_free> m_server_ctx{make_server_ctx()};
+    DeclPtr<SSL_CTX, &SSL_CTX_free> m_server_ctx;
     DeclPtr<SSL_CTX, &SSL_CTX_free> m_client_ctx{SSL_CTX_new(TLS_client_method())};
     std::thread m_loop_thread;
     std::thread m_server_thread;
-    int m_listen_fd = -1;
-    std::atomic<int> m_server_fd = -1;
+    evutil_socket_t m_listen_fd = EVUTIL_INVALID_SOCKET;
+    std::atomic<evutil_socket_t> m_server_fd = EVUTIL_INVALID_SOCKET;
     uint16_t m_port = 0;
 
     // Accessed only on the event loop thread.
@@ -134,12 +148,17 @@ protected:
     bool m_server_done = false;
 
     void SetUp() override {
+#ifdef _WIN32
+        WSADATA wsa_data = {};
+        ASSERT_EQ(0, WSAStartup(MAKEWORD(2, 2), &wsa_data));
+#endif
         Logger::set_log_level(LOG_LEVEL_DEBUG);
         ASSERT_NE(m_loop, nullptr);
+        m_server_ctx.reset(make_server_ctx());
         ASSERT_NE(m_server_ctx, nullptr);
         ASSERT_NE(m_client_ctx, nullptr);
         m_listen_fd = tcp_listen(&m_port);
-        ASSERT_GE(m_listen_fd, 0);
+        ASSERT_NE(m_listen_fd, EVUTIL_INVALID_SOCKET);
 
         m_loop_thread = std::thread([loop = m_loop.get()] {
             vpn_event_loop_run(loop);
@@ -161,28 +180,37 @@ protected:
         if (m_loop_thread.joinable()) {
             m_loop_thread.join();
         }
+        // Wake up `accept()` if the server still waits in it.
+#ifdef _WIN32
+        evutil_closesocket(m_listen_fd);
+#else
         ::shutdown(m_listen_fd, SHUT_RDWR);
+#endif
         if (m_server_thread.joinable()) {
             m_server_thread.join();
         }
-        ::close(m_listen_fd);
+#ifndef _WIN32
+        evutil_closesocket(m_listen_fd);
+#endif
         socket_manager_destroy(m_socket_manager);
+#ifdef _WIN32
+        WSACleanup();
+#endif
     }
 
     // Accept one TLS connection and wait for a command. On `m_server_corrupt`, send a bad TLS record,
     // wait for permission to read, then read raw bytes. On `m_server_may_read`, read TLS data.
     // Read until EOF, error or the read timeout.
     void run_server() {
-        int fd = ::accept(m_listen_fd, nullptr, nullptr);
-        if (fd < 0) {
+        evutil_socket_t fd = ::accept(m_listen_fd, nullptr, nullptr);
+        if (fd == EVUTIL_INVALID_SOCKET) {
             return;
         }
         m_server_fd = fd;
-        timeval read_timeout = {.tv_sec = 1, .tv_usec = 0};
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &read_timeout, sizeof(read_timeout));
+        set_recv_timeout(fd, 1s);
 
         DeclPtr<SSL, &SSL_free> ssl{SSL_new(m_server_ctx.get())};
-        SSL_set_fd(ssl.get(), fd);
+        SSL_set_fd(ssl.get(), int(fd));
         if (1 == SSL_accept(ssl.get())) {
             bool corrupt = false;
             {
@@ -195,7 +223,7 @@ protected:
             if (corrupt) {
                 // An application data record that does not decrypt: the client fails with a fatal alert.
                 static constexpr uint8_t BAD_RECORD[] = {0x17, 0x03, 0x03, 0x00, 0x05, 1, 2, 3, 4, 5};
-                ASSERT_EQ(::send(fd, BAD_RECORD, sizeof(BAD_RECORD), 0), ssize_t(sizeof(BAD_RECORD)));
+                ASSERT_EQ(::send(fd, (const char *) BAD_RECORD, sizeof(BAD_RECORD), 0), int(sizeof(BAD_RECORD)));
                 std::unique_lock l(m_guard);
                 m_cv.wait(l, [this] {
                     return m_server_may_read;
@@ -203,7 +231,7 @@ protected:
             }
             std::vector<uint8_t> buf(64 * 1024);
             for (;;) {
-                int ret = corrupt ? int(::recv(fd, buf.data(), buf.size(), 0))
+                int ret = corrupt ? int(::recv(fd, (char *) buf.data(), int(buf.size()), 0))
                                   : SSL_read(ssl.get(), buf.data(), int(buf.size()));
                 if (ret <= 0) {
                     break;
@@ -214,7 +242,7 @@ protected:
             }
         }
         ssl.reset();
-        ::close(fd);
+        evutil_closesocket(fd);
 
         std::scoped_lock l(m_guard);
         m_server_done = true;
@@ -326,15 +354,10 @@ TEST_F(TcpSocketTest, TlsDestroyWithPendingOutputAfterError) {
     // The bytes that the kernel can hold for this connection, client and server sides together.
     size_t kernel_capacity = 0;
     event_loop::dispatch_sync(m_loop.get(), [&] {
-        int fd = int(tcp_socket_get_fd(m_socket));
-        setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &SOCKET_BUFFER_SIZE, sizeof(SOCKET_BUFFER_SIZE));
-        int sndbuf = 0;
-        socklen_t len = sizeof(sndbuf);
-        getsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sndbuf, &len);
-        int rcvbuf = 0;
-        len = sizeof(rcvbuf);
-        getsockopt(m_server_fd, SOL_SOCKET, SO_RCVBUF, &rcvbuf, &len);
-        kernel_capacity = size_t(sndbuf) + size_t(rcvbuf);
+        // On Windows, this also replaces the large send buffer that the socket sets on connect.
+        evutil_socket_t fd = tcp_socket_get_fd(m_socket);
+        set_int_option(fd, SO_SNDBUF, SOCKET_BUFFER_SIZE);
+        kernel_capacity = size_t(get_int_option(fd, SO_SNDBUF)) + size_t(get_int_option(m_server_fd, SO_RCVBUF));
     });
     ASSERT_LT(kernel_capacity, SIZE / 4);
 
@@ -380,5 +403,3 @@ TEST_F(TcpSocketTest, TlsDestroyWithPendingOutputAfterError) {
     std::scoped_lock l(m_guard);
     ASSERT_EQ(m_events_after_destroy, 0);
 }
-
-#endif // _WIN32
