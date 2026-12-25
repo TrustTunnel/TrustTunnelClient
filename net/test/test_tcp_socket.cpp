@@ -22,6 +22,7 @@ TEST(TcpSocketTest, SkippedOnWindows) {
 #include <sys/time.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -46,6 +47,8 @@ using namespace ag;
 using namespace std::chrono_literals;
 
 static constexpr auto WAIT_TIMEOUT = 10s;
+// Small kernel socket buffers, so that most of the test data stays in the bufferevents.
+static constexpr int SOCKET_BUFFER_SIZE = 16 * 1024;
 
 // Create a listening socket bound to an arbitrary loopback port.
 static int tcp_listen(uint16_t *out_port) {
@@ -55,6 +58,8 @@ static int tcp_listen(uint16_t *out_port) {
     }
     int one = 1;
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    // An accepted socket inherits the receive buffer size of the listening socket.
+    setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &SOCKET_BUFFER_SIZE, sizeof(SOCKET_BUFFER_SIZE));
     sockaddr_in sa = {};
     sa.sin_family = AF_INET;
     sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -110,6 +115,7 @@ protected:
     std::thread m_loop_thread;
     std::thread m_server_thread;
     int m_listen_fd = -1;
+    std::atomic<int> m_server_fd = -1;
     uint16_t m_port = 0;
 
     // Accessed only on the event loop thread.
@@ -171,6 +177,7 @@ protected:
         if (fd < 0) {
             return;
         }
+        m_server_fd = fd;
         timeval read_timeout = {.tv_sec = 1, .tv_usec = 0};
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &read_timeout, sizeof(read_timeout));
 
@@ -312,9 +319,25 @@ TEST_F(TcpSocketTest, TlsSentEventCountsPlaintextOnce) {
 // It must not call the socket's handler then. Without the fix, it calls `on_sent_event` with the
 // deleted `TcpSocket` (AddressSanitizer reports a heap-use-after-free).
 TEST_F(TcpSocketTest, TlsDestroyWithPendingOutputAfterError) {
-    // More than the loopback socket buffers can hold, so that ciphertext stays in the plain bufferevent.
-    static constexpr size_t SIZE = 16 * 1024 * 1024;
+    // Much more than the kernel socket buffers can hold, so that ciphertext stays in the plain bufferevent.
+    static constexpr size_t SIZE = 4 * 1024 * 1024;
     ASSERT_NO_FATAL_FAILURE(connect());
+
+    // The bytes that the kernel can hold for this connection, client and server sides together.
+    size_t kernel_capacity = 0;
+    event_loop::dispatch_sync(m_loop.get(), [&] {
+        int fd = int(tcp_socket_get_fd(m_socket));
+        setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &SOCKET_BUFFER_SIZE, sizeof(SOCKET_BUFFER_SIZE));
+        int sndbuf = 0;
+        socklen_t len = sizeof(sndbuf);
+        getsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sndbuf, &len);
+        int rcvbuf = 0;
+        len = sizeof(rcvbuf);
+        getsockopt(m_server_fd, SOL_SOCKET, SO_RCVBUF, &rcvbuf, &len);
+        kernel_capacity = size_t(sndbuf) + size_t(rcvbuf);
+    });
+    ASSERT_LT(kernel_capacity, SIZE / 4);
+
     ASSERT_NO_FATAL_FAILURE(write(SIZE));
 
     {
@@ -348,7 +371,9 @@ TEST_F(TcpSocketTest, TlsDestroyWithPendingOutputAfterError) {
         ASSERT_TRUE(m_cv.wait_for(l, WAIT_TIMEOUT, [this] {
             return m_server_done;
         }));
-        EXPECT_GT(m_server_received, 0);
+        // The server got more than the kernel could hold at destroy time: the plain bufferevent
+        // continued to send its ciphertext after the socket was deleted, which is the trigger condition.
+        ASSERT_GT(m_server_received, kernel_capacity);
     }
 
     event_loop::dispatch_sync(m_loop.get(), [] {});
