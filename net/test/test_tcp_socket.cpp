@@ -42,7 +42,7 @@
 using namespace ag;
 using namespace std::chrono_literals;
 
-static constexpr auto WAIT_TIMEOUT = 10s;
+static constexpr auto TEST_TIMEOUT = 10s;
 // Small kernel socket buffers, so that most of the test data stays in the bufferevents.
 static constexpr int SOCKET_BUFFER_SIZE = 16 * 1024;
 
@@ -66,6 +66,14 @@ static void set_recv_timeout(evutil_socket_t fd, std::chrono::seconds timeout) {
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, (const char *) &value, sizeof(value));
 }
 
+static sockaddr_in make_loopback_address(uint16_t port) {
+    sockaddr_in sa = {};
+    sa.sin_family = AF_INET;
+    sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    sa.sin_port = htons(port);
+    return sa;
+}
+
 // Create a listening socket bound to an arbitrary loopback port.
 static evutil_socket_t tcp_listen(uint16_t *out_port) {
     evutil_socket_t fd = ::socket(AF_INET, SOCK_STREAM, 0);
@@ -75,10 +83,7 @@ static evutil_socket_t tcp_listen(uint16_t *out_port) {
     evutil_make_listen_socket_reuseable(fd);
     // An accepted socket inherits the receive buffer size of the listening socket.
     set_int_option(fd, SO_RCVBUF, SOCKET_BUFFER_SIZE);
-    sockaddr_in sa = {};
-    sa.sin_family = AF_INET;
-    sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    sa.sin_port = 0;
+    sockaddr_in sa = make_loopback_address(0);
     if (0 != ::bind(fd, (sockaddr *) &sa, sizeof(sa)) || 0 != ::listen(fd, 1)) {
         evutil_closesocket(fd);
         return EVUTIL_INVALID_SOCKET;
@@ -181,18 +186,15 @@ protected:
         if (m_loop_thread.joinable()) {
             m_loop_thread.join();
         }
-        // Wake up `accept()` if the server still waits in it.
-#ifdef _WIN32
-        evutil_closesocket(m_listen_fd);
-#else
-        ::shutdown(m_listen_fd, SHUT_RDWR);
-#endif
         if (m_server_thread.joinable()) {
+            if (m_server_fd == EVUTIL_INVALID_SOCKET) {
+                wake_up_accept();
+            }
             m_server_thread.join();
         }
-#ifndef _WIN32
+        // Close the listening socket only now: Winsock does not allow `closesocket()` while
+        // another thread waits in `accept()` on the same socket.
         evutil_closesocket(m_listen_fd);
-#endif
         socket_manager_destroy(m_socket_manager);
 #ifdef _WIN32
         WSACleanup();
@@ -250,6 +252,21 @@ protected:
         m_cv.notify_all();
     }
 
+    // Make `accept()` in the server thread return: a test failed before the client connected.
+    // The server thread then fails the TLS handshake on this connection and stops.
+    void wake_up_accept() const {
+        evutil_socket_t fd = ::socket(AF_INET, SOCK_STREAM, 0);
+        if (fd == EVUTIL_INVALID_SOCKET) {
+            return;
+        }
+        sockaddr_in sa = make_loopback_address(m_port);
+        // On a loopback listener with a free backlog, the connect succeeds. There is no other way to wake up
+        // `accept()` here, so a failure is not handled.
+        // NOLINTNEXTLINE(bugprone-unused-return-value)
+        ::connect(fd, (sockaddr *) &sa, sizeof(sa));
+        evutil_closesocket(fd);
+    }
+
     void allow_server_reads() {
         std::scoped_lock l(m_guard);
         m_server_may_read = true;
@@ -304,7 +321,7 @@ protected:
         ASSERT_EQ(error.code, 0) << error.text;
 
         std::unique_lock l(m_guard);
-        ASSERT_TRUE(m_cv.wait_for(l, WAIT_TIMEOUT, [this] {
+        ASSERT_TRUE(m_cv.wait_for(l, TEST_TIMEOUT, [this] {
             return m_connected || m_failed;
         }));
         ASSERT_TRUE(m_connected);
@@ -322,24 +339,24 @@ protected:
 
 // The socket reports each plaintext byte once, not once more for the ciphertext.
 TEST_F(TcpSocketTest, TlsSentEventCountsPlaintextOnce) {
-    static constexpr size_t SIZE = 256 * 1024;
+    static constexpr size_t DATA_SIZE = 256 * 1024;
     ASSERT_NO_FATAL_FAILURE(connect());
-    ASSERT_NO_FATAL_FAILURE(write(SIZE));
+    ASSERT_NO_FATAL_FAILURE(write(DATA_SIZE));
     allow_server_reads();
 
     {
         std::unique_lock l(m_guard);
-        ASSERT_TRUE(m_cv.wait_for(l, WAIT_TIMEOUT, [this] {
-            return m_server_received >= SIZE || m_server_done;
+        ASSERT_TRUE(m_cv.wait_for(l, TEST_TIMEOUT, [this] {
+            return m_server_received >= DATA_SIZE || m_server_done;
         }));
-        ASSERT_EQ(m_server_received, SIZE);
+        ASSERT_EQ(m_server_received, DATA_SIZE);
     }
 
     // All ciphertext is on the wire now. Let the loop run the callbacks that are still queued.
     event_loop::dispatch_sync(m_loop.get(), [] {});
     std::scoped_lock l(m_guard);
     ASSERT_FALSE(m_failed);
-    ASSERT_EQ(m_sent_bytes, SIZE);
+    ASSERT_EQ(m_sent_bytes, DATA_SIZE);
 }
 
 // After a TLS error, `SSL_write` fails and the plaintext stays in the output of the OpenSSL filter.
@@ -349,7 +366,7 @@ TEST_F(TcpSocketTest, TlsSentEventCountsPlaintextOnce) {
 // deleted `TcpSocket` (AddressSanitizer reports a heap-use-after-free).
 TEST_F(TcpSocketTest, TlsDestroyWithPendingOutputAfterError) {
     // Much more than the kernel socket buffers can hold, so that ciphertext stays in the plain bufferevent.
-    static constexpr size_t SIZE = 4 * 1024 * 1024;
+    static constexpr size_t DATA_SIZE = 4 * 1024 * 1024;
     ASSERT_NO_FATAL_FAILURE(connect());
 
     // The bytes that the kernel can hold for this connection, client and server sides together.
@@ -360,9 +377,9 @@ TEST_F(TcpSocketTest, TlsDestroyWithPendingOutputAfterError) {
         set_int_option(fd, SO_SNDBUF, SOCKET_BUFFER_SIZE);
         kernel_capacity = size_t(get_int_option(fd, SO_SNDBUF)) + size_t(get_int_option(m_server_fd, SO_RCVBUF));
     });
-    ASSERT_LT(kernel_capacity, SIZE / 4);
+    ASSERT_LT(kernel_capacity, DATA_SIZE / 4);
 
-    ASSERT_NO_FATAL_FAILURE(write(SIZE));
+    ASSERT_NO_FATAL_FAILURE(write(DATA_SIZE));
 
     {
         std::scoped_lock l(m_guard);
@@ -374,7 +391,7 @@ TEST_F(TcpSocketTest, TlsDestroyWithPendingOutputAfterError) {
     });
     {
         std::unique_lock l(m_guard);
-        ASSERT_TRUE(m_cv.wait_for(l, WAIT_TIMEOUT, [this] {
+        ASSERT_TRUE(m_cv.wait_for(l, TEST_TIMEOUT, [this] {
             return m_failed;
         }));
     }
@@ -392,7 +409,7 @@ TEST_F(TcpSocketTest, TlsDestroyWithPendingOutputAfterError) {
 
     {
         std::unique_lock l(m_guard);
-        ASSERT_TRUE(m_cv.wait_for(l, WAIT_TIMEOUT, [this] {
+        ASSERT_TRUE(m_cv.wait_for(l, TEST_TIMEOUT, [this] {
             return m_server_done;
         }));
         // The server got more than the kernel could hold at destroy time: the plain bufferevent
