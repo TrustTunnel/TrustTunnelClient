@@ -1,0 +1,359 @@
+// Regression tests for the `on_sent_event` callback of a TLS `TcpSocket` (AG-64447).
+//
+// When the TLS handshake is complete, the socket wraps its plain bufferevent in an OpenSSL filter
+// bufferevent. The plain (inner) bufferevent must not keep `on_sent_event`: otherwise every sent
+// byte is reported twice (plaintext and ciphertext), and the inner bufferevent calls the callback
+// with a deleted `TcpSocket` when it flushes pending output after `tcp_socket_destroy()`.
+
+#ifdef _WIN32
+
+// The test drives POSIX sockets directly; port it to a portable socket layer before enabling it here.
+#include <gtest/gtest.h>
+
+TEST(TcpSocketTest, SkippedOnWindows) {
+    GTEST_SKIP() << "the test drives POSIX sockets directly";
+}
+
+#else
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
+
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+#include <openssl/evp.h>
+#include <openssl/ssl.h>
+#include <openssl/x509.h>
+
+#include <gtest/gtest.h>
+
+#include "common/defs.h"
+#include "common/logger.h"
+#include "common/socket_address.h"
+#include "net/socket_manager.h"
+#include "net/tcp_socket.h"
+#include "vpn/event_loop.h"
+
+using namespace ag;
+using namespace std::chrono_literals;
+
+static constexpr auto WAIT_TIMEOUT = 10s;
+
+// Create a listening socket bound to an arbitrary loopback port.
+static int tcp_listen(uint16_t *out_port) {
+    int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) {
+        return -1;
+    }
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    sockaddr_in sa = {};
+    sa.sin_family = AF_INET;
+    sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    sa.sin_port = 0;
+    if (0 != ::bind(fd, (sockaddr *) &sa, sizeof(sa)) || 0 != ::listen(fd, 1)) {
+        ::close(fd);
+        return -1;
+    }
+    socklen_t len = sizeof(sa);
+    getsockname(fd, (sockaddr *) &sa, &len);
+    *out_port = ntohs(sa.sin_port);
+    return fd;
+}
+
+// Make a server TLS context with a self-signed P-256 certificate.
+static SSL_CTX *make_server_ctx() {
+    DeclPtr<EVP_PKEY_CTX, &EVP_PKEY_CTX_free> key_ctx{EVP_PKEY_CTX_new_id(EVP_PKEY_EC, nullptr)};
+    EVP_PKEY *raw_key = nullptr;
+    if (!key_ctx || 1 != EVP_PKEY_keygen_init(key_ctx.get())
+            || 1 != EVP_PKEY_CTX_set_ec_paramgen_curve_nid(key_ctx.get(), NID_X9_62_prime256v1)
+            || 1 != EVP_PKEY_keygen(key_ctx.get(), &raw_key)) {
+        return nullptr;
+    }
+    DeclPtr<EVP_PKEY, &EVP_PKEY_free> key{raw_key};
+
+    DeclPtr<X509, &X509_free> cert{X509_new()};
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+    const auto *cn = reinterpret_cast<const uint8_t *>("localhost");
+    if (!cert || !X509_set_version(cert.get(), X509_VERSION_3)
+            || !ASN1_INTEGER_set(X509_get_serialNumber(cert.get()), 1)
+            || !X509_NAME_add_entry_by_txt(X509_get_subject_name(cert.get()), "CN", MBSTRING_UTF8, cn, -1, -1, 0)
+            || !X509_set_issuer_name(cert.get(), X509_get_subject_name(cert.get()))
+            || !X509_gmtime_adj(X509_getm_notBefore(cert.get()), 0)
+            || !X509_gmtime_adj(X509_getm_notAfter(cert.get()), 3600) || !X509_set_pubkey(cert.get(), key.get())
+            || !X509_sign(cert.get(), key.get(), EVP_sha256())) {
+        return nullptr;
+    }
+
+    DeclPtr<SSL_CTX, &SSL_CTX_free> ctx{SSL_CTX_new(TLS_server_method())};
+    if (!ctx || 1 != SSL_CTX_use_certificate(ctx.get(), cert.get())
+            || 1 != SSL_CTX_use_PrivateKey(ctx.get(), key.get())) {
+        return nullptr;
+    }
+    return ctx.release();
+}
+
+class TcpSocketTest : public ::testing::Test {
+protected:
+    DeclPtr<VpnEventLoop, &vpn_event_loop_destroy> m_loop{vpn_event_loop_create()};
+    SocketManager *m_socket_manager = socket_manager_create();
+    DeclPtr<SSL_CTX, &SSL_CTX_free> m_server_ctx{make_server_ctx()};
+    DeclPtr<SSL_CTX, &SSL_CTX_free> m_client_ctx{SSL_CTX_new(TLS_client_method())};
+    std::thread m_loop_thread;
+    std::thread m_server_thread;
+    int m_listen_fd = -1;
+    uint16_t m_port = 0;
+
+    // Accessed only on the event loop thread.
+    TcpSocket *m_socket = nullptr;
+    bool m_destroyed = false;
+
+    std::mutex m_guard;
+    std::condition_variable m_cv;
+    bool m_connected = false;
+    bool m_failed = false;
+    size_t m_sent_bytes = 0;
+    size_t m_events_after_destroy = 0;
+    bool m_server_may_read = false;
+    bool m_server_corrupt = false;
+    size_t m_server_received = 0;
+    bool m_server_done = false;
+
+    void SetUp() override {
+        Logger::set_log_level(LOG_LEVEL_DEBUG);
+        ASSERT_NE(m_loop, nullptr);
+        ASSERT_NE(m_server_ctx, nullptr);
+        ASSERT_NE(m_client_ctx, nullptr);
+        m_listen_fd = tcp_listen(&m_port);
+        ASSERT_GE(m_listen_fd, 0);
+
+        m_loop_thread = std::thread([loop = m_loop.get()] {
+            vpn_event_loop_run(loop);
+        });
+        m_server_thread = std::thread([this] {
+            run_server();
+        });
+    }
+
+    void TearDown() override {
+        allow_server_reads();
+        event_loop::dispatch_sync(m_loop.get(), [this] {
+            if (m_socket != nullptr) {
+                tcp_socket_destroy(std::exchange(m_socket, nullptr));
+            }
+            socket_manager_complete_all(m_socket_manager);
+        });
+        vpn_event_loop_stop(m_loop.get());
+        if (m_loop_thread.joinable()) {
+            m_loop_thread.join();
+        }
+        ::shutdown(m_listen_fd, SHUT_RDWR);
+        if (m_server_thread.joinable()) {
+            m_server_thread.join();
+        }
+        ::close(m_listen_fd);
+        socket_manager_destroy(m_socket_manager);
+    }
+
+    // Accept one TLS connection and wait for a command. On `m_server_corrupt`, send a bad TLS record,
+    // wait for permission to read, then read raw bytes. On `m_server_may_read`, read TLS data.
+    // Read until EOF, error or the read timeout.
+    void run_server() {
+        int fd = ::accept(m_listen_fd, nullptr, nullptr);
+        if (fd < 0) {
+            return;
+        }
+        timeval read_timeout = {.tv_sec = 1, .tv_usec = 0};
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &read_timeout, sizeof(read_timeout));
+
+        DeclPtr<SSL, &SSL_free> ssl{SSL_new(m_server_ctx.get())};
+        SSL_set_fd(ssl.get(), fd);
+        if (1 == SSL_accept(ssl.get())) {
+            bool corrupt = false;
+            {
+                std::unique_lock l(m_guard);
+                m_cv.wait(l, [this] {
+                    return m_server_may_read || m_server_corrupt;
+                });
+                corrupt = m_server_corrupt;
+            }
+            if (corrupt) {
+                // An application data record that does not decrypt: the client fails with a fatal alert.
+                static constexpr uint8_t BAD_RECORD[] = {0x17, 0x03, 0x03, 0x00, 0x05, 1, 2, 3, 4, 5};
+                ASSERT_EQ(::send(fd, BAD_RECORD, sizeof(BAD_RECORD), 0), ssize_t(sizeof(BAD_RECORD)));
+                std::unique_lock l(m_guard);
+                m_cv.wait(l, [this] {
+                    return m_server_may_read;
+                });
+            }
+            std::vector<uint8_t> buf(64 * 1024);
+            for (;;) {
+                int ret = corrupt ? int(::recv(fd, buf.data(), buf.size(), 0))
+                                  : SSL_read(ssl.get(), buf.data(), int(buf.size()));
+                if (ret <= 0) {
+                    break;
+                }
+                std::scoped_lock l(m_guard);
+                m_server_received += size_t(ret);
+                m_cv.notify_all();
+            }
+        }
+        ssl.reset();
+        ::close(fd);
+
+        std::scoped_lock l(m_guard);
+        m_server_done = true;
+        m_cv.notify_all();
+    }
+
+    void allow_server_reads() {
+        std::scoped_lock l(m_guard);
+        m_server_may_read = true;
+        m_cv.notify_all();
+    }
+
+    static void socket_handler(void *arg, TcpSocketEvent what, void *data) {
+        auto *self = (TcpSocketTest *) arg;
+        std::scoped_lock l(self->m_guard);
+        if (self->m_destroyed) {
+            ++self->m_events_after_destroy;
+            return;
+        }
+        switch (what) {
+        case TCP_SOCKET_EVENT_CONNECTED:
+            self->m_connected = true;
+            self->m_sent_bytes = 0; // Do not count the handshake
+            break;
+        case TCP_SOCKET_EVENT_SENT:
+            self->m_sent_bytes += ((TcpSocketSentEvent *) data)->bytes;
+            break;
+        case TCP_SOCKET_EVENT_ERROR:
+            self->m_failed = true;
+            break;
+        default:
+            break;
+        }
+        self->m_cv.notify_all();
+    }
+
+    // Connect a TLS socket that uses the socket manager to the test server.
+    void connect() {
+        VpnError error{};
+        event_loop::dispatch_sync(m_loop.get(), [&] {
+            TcpSocketParameters parameters = {
+                    .ev_loop = m_loop.get(),
+                    .handler = {socket_handler, this},
+                    .timeout = Millis{},
+                    .socket_manager = m_socket_manager,
+                    .read_threshold = 0,
+                    .log_prefix = "test-tls",
+            };
+            m_socket = tcp_socket_create(&parameters);
+            SocketAddress peer("127.0.0.1", m_port);
+            SSL *ssl = SSL_new(m_client_ctx.get());
+            TcpSocketConnectParameters connect_parameters = {.peer = &peer, .ssl = ssl};
+            error = tcp_socket_connect(m_socket, &connect_parameters);
+            if (error.code != 0) {
+                SSL_free(ssl);
+            }
+        });
+        ASSERT_EQ(error.code, 0) << error.text;
+
+        std::unique_lock l(m_guard);
+        ASSERT_TRUE(m_cv.wait_for(l, WAIT_TIMEOUT, [this] {
+            return m_connected || m_failed;
+        }));
+        ASSERT_TRUE(m_connected);
+    }
+
+    void write(size_t size) {
+        std::vector<uint8_t> data(size, 'x');
+        VpnError error{};
+        event_loop::dispatch_sync(m_loop.get(), [&] {
+            error = tcp_socket_write(m_socket, data.data(), data.size());
+        });
+        ASSERT_EQ(error.code, 0) << error.text;
+    }
+};
+
+// The socket reports each plaintext byte once, not once more for the ciphertext.
+TEST_F(TcpSocketTest, TlsSentEventCountsPlaintextOnce) {
+    static constexpr size_t SIZE = 256 * 1024;
+    ASSERT_NO_FATAL_FAILURE(connect());
+    ASSERT_NO_FATAL_FAILURE(write(SIZE));
+    allow_server_reads();
+
+    {
+        std::unique_lock l(m_guard);
+        ASSERT_TRUE(m_cv.wait_for(l, WAIT_TIMEOUT, [this] {
+            return m_server_received >= SIZE || m_server_done;
+        }));
+        ASSERT_EQ(m_server_received, SIZE);
+    }
+
+    // All ciphertext is on the wire now. Let the loop run the callbacks that are still queued.
+    event_loop::dispatch_sync(m_loop.get(), [] {});
+    std::scoped_lock l(m_guard);
+    ASSERT_FALSE(m_failed);
+    ASSERT_EQ(m_sent_bytes, SIZE);
+}
+
+// After a TLS error, `SSL_write` fails and the plaintext stays in the output of the OpenSSL filter.
+// `tcp_socket_destroy()` then gives the filter to the socket manager to complete the write, deletes
+// the `TcpSocket`, and the plain bufferevent continues to send the ciphertext that it already has.
+// It must not call the socket's handler then. Without the fix, it calls `on_sent_event` with the
+// deleted `TcpSocket` (AddressSanitizer reports a heap-use-after-free).
+TEST_F(TcpSocketTest, TlsDestroyWithPendingOutputAfterError) {
+    // More than the loopback socket buffers can hold, so that ciphertext stays in the plain bufferevent.
+    static constexpr size_t SIZE = 16 * 1024 * 1024;
+    ASSERT_NO_FATAL_FAILURE(connect());
+    ASSERT_NO_FATAL_FAILURE(write(SIZE));
+
+    {
+        std::scoped_lock l(m_guard);
+        m_server_corrupt = true;
+        m_cv.notify_all();
+    }
+    event_loop::dispatch_sync(m_loop.get(), [this] {
+        tcp_socket_set_read_enabled(m_socket, true);
+    });
+    {
+        std::unique_lock l(m_guard);
+        ASSERT_TRUE(m_cv.wait_for(l, WAIT_TIMEOUT, [this] {
+            return m_failed;
+        }));
+    }
+
+    // `SSL_write` fails now, so this data stays in the output of the OpenSSL filter.
+    ASSERT_NO_FATAL_FAILURE(write(1024));
+    event_loop::dispatch_sync(m_loop.get(), [this] {
+        {
+            std::scoped_lock l(m_guard);
+            m_destroyed = true;
+        }
+        tcp_socket_destroy(std::exchange(m_socket, nullptr));
+    });
+    allow_server_reads();
+
+    {
+        std::unique_lock l(m_guard);
+        ASSERT_TRUE(m_cv.wait_for(l, WAIT_TIMEOUT, [this] {
+            return m_server_done;
+        }));
+        EXPECT_GT(m_server_received, 0);
+    }
+
+    event_loop::dispatch_sync(m_loop.get(), [] {});
+    std::scoped_lock l(m_guard);
+    ASSERT_EQ(m_events_after_destroy, 0);
+}
+
+#endif // _WIN32
