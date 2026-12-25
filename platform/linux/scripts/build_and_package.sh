@@ -21,7 +21,7 @@ Options:
   --arch <a>          architecture name in the file name (default: uname -m)
   --build-type <t>    CMake build type (default: RelWithDebInfo)
   --build-dir <dir>   CMake build directory (default: platform/linux/build/<arch>)
-  --no-strip          keep debug information in libtrusttunnel.a
+  --no-strip          keep debug information in libtrusttunnel.so
 
 Environment:
   TT_CMAKE_ARGS       extra CMake configure arguments
@@ -131,9 +131,9 @@ if [[ "$STRIP" -eq 1 ]]; then
         echo "Neither llvm-strip nor strip found: pass --no-strip or install binutils/llvm" >&2
         exit 1
     fi
-    echo "Stripping debug info from the archive with $STRIP_TOOL"
-    # Global and local symbols are kept: only the debug sections go away.
-    "$STRIP_TOOL" --strip-debug "$STAGING_DIR/lib/libtrusttunnel.a"
+    echo "Stripping unneeded symbols from libtrusttunnel.so with $STRIP_TOOL"
+    # The dynamic symbol table (the exported C API) is kept; debug and local symbols go away.
+    "$STRIP_TOOL" --strip-unneeded "$STAGING_DIR/lib/libtrusttunnel.so"
 fi
 
 rm -f "$ARTIFACT_PATH"

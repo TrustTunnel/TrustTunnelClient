@@ -1,50 +1,34 @@
 #!/usr/bin/env bash
 # Verify a packaged TrustTunnel Linux adapter artifact (ZIP or installed staging dir):
-# unpack it, check the layout, then link and run the minimal consumer from tt_consumer/
-# with the same transitive dependency set the artifact was built with.
+# unpack it, check the layout, the exported symbols and the dynamic dependencies, then link and
+# run the minimal consumer from tt_consumer/ against the installed package.
 #
-# Usage: verify_package.sh <zip-or-staging-dir> [--build-dir <dir>] [--build-type <t>] [--no-link]
+# Usage: verify_package.sh <zip-or-staging-dir> [--no-link]
 
 set -euo pipefail
 
 usage() {
     cat <<'EOF'
-Usage: verify_package.sh <zip-or-staging-dir> [--build-dir <dir>] [--build-type <t>] [--no-link]
+Usage: verify_package.sh <zip-or-staging-dir> [--no-link]
 
 Unpacks the ZIP (or takes an installed staging directory), checks the artifact
-layout, then links and runs the minimal consumer from tt_consumer/ with the
-same transitive dependency set the artifact was built with.
+layout, the exported symbols and the dynamic dependencies, then links and runs
+the minimal consumer from tt_consumer/ against the installed package.
 
 Options:
-  --build-dir <dir>   CMake build directory the artifact was installed from
-                      (default platform/linux/build/<host arch>)
-  --build-type <t>    build type used for the Conan generators lookup
   --no-link           skip the link/run step (layout and symbol check only)
 EOF
     exit 1
 }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PLATFORM_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 CONSUMER_SRC="$SCRIPT_DIR/tt_consumer"
 
 ARTIFACT=""
-BUILD_DIR=""
-BUILD_TYPE="RelWithDebInfo"
 NO_LINK=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --build-dir)
-            [[ $# -ge 2 ]] || usage
-            BUILD_DIR="$2"
-            shift 2
-            ;;
-        --build-type)
-            [[ $# -ge 2 ]] || usage
-            BUILD_TYPE="$2"
-            shift 2
-            ;;
         --no-link)
             NO_LINK=1
             shift
@@ -91,7 +75,7 @@ echo "Install prefix: $INSTALL_PREFIX"
 
 for expected in \
     "$INSTALL_PREFIX/include/trusttunnel/trusttunnel.h" \
-    "$INSTALL_PREFIX/lib/libtrusttunnel.a" \
+    "$INSTALL_PREFIX/lib/libtrusttunnel.so" \
     "$INSTALL_PREFIX/lib/cmake/TrustTunnelClientLinux/TrustTunnelClientLinuxConfig.cmake" \
     "$INSTALL_PREFIX/LICENSE"
 do
@@ -102,60 +86,75 @@ do
 done
 echo "Layout: OK"
 
-if ! nm "$INSTALL_PREFIX/lib/libtrusttunnel.a" 2>/dev/null | grep ' T trusttunnel_start_ex' >/dev/null; then
-    echo "libtrusttunnel.a does not export trusttunnel_start_ex" >&2
+LIB="$INSTALL_PREFIX/lib/libtrusttunnel.so"
+
+# Only the four C API functions may be exported; everything else (libc++, the Conan dependencies,
+# the Rust FFI) must stay hidden inside the shared library.
+mapfile -t actual_symbols < <(nm -D --defined-only "$LIB" | awk 'NF >= 3 && $2 != "U" {print $3}' | LC_ALL=C sort)
+mapfile -t expected_symbols < <(printf '%s\n' \
+    trusttunnel_start \
+    trusttunnel_start_ex \
+    trusttunnel_stop \
+    trusttunnel_stop_ex | LC_ALL=C sort)
+if [[ "${actual_symbols[*]}" != "${expected_symbols[*]}" ]]; then
+    echo "Unexpected exported symbols in libtrusttunnel.so:" >&2
+    printf '  %s\n' "${actual_symbols[@]}" >&2
+    echo "Expected exactly: ${expected_symbols[*]}" >&2
     exit 1
 fi
-echo "Symbols: OK"
+echo "Exported symbols: OK (${expected_symbols[*]})"
+
+# The package is self-contained: no libc++ runtime and no Conan dependency may appear in NEEDED.
+allowed_needed=(
+    "libc.so.6"
+    "libm.so.6"
+    "libgcc_s.so.1"
+    "libpthread.so.0"
+    "libdl.so.2"
+    "libresolv.so.2"
+    "ld-linux*.so.*"
+)
+mapfile -t needed_libs < <(readelf -d "$LIB" | sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p')
+unexpected=()
+for lib in "${needed_libs[@]}"; do
+    allowed=0
+    for candidate in "${allowed_needed[@]}"; do
+        # Unquoted $candidate enables glob patterns such as "ld-linux*.so.*".
+        if [[ "$lib" == $candidate ]]; then
+            allowed=1
+            break
+        fi
+    done
+    if [[ "$allowed" -eq 0 ]]; then
+        unexpected+=("$lib")
+    fi
+done
+if [[ ${#unexpected[@]} -gt 0 ]]; then
+    echo "Unexpected NEEDED entries in libtrusttunnel.so: ${unexpected[*]}" >&2
+    echo "The library must be self-contained: no libc++/libc++abi runtime and no Conan libraries." >&2
+    exit 1
+fi
+echo "Dynamic dependencies: OK (${needed_libs[*]:-none})"
 
 if [[ "$NO_LINK" -eq 1 ]]; then
     echo "Link check: skipped (--no-link)"
     exit 0
 fi
 
-BUILD_DIR="${BUILD_DIR:-$PLATFORM_DIR/build/$(uname -m)}"
-GENERATORS_DIR="$BUILD_DIR/conan/build/$BUILD_TYPE/generators"
-RUST_DIR="release"
-if [[ "$BUILD_TYPE" == "Debug" ]]; then
-    RUST_DIR="debug"
-fi
-
-for archive in \
-    "$BUILD_DIR/trusttunnel/trusttunnel/libvpnlibs_trusttunnel.a" \
-    "$BUILD_DIR/trusttunnel/core/libvpnlibs_core.a" \
-    "$BUILD_DIR/net/libvpnlibs_net.a" \
-    "$BUILD_DIR/tcpip/libvpnlibs_tcpip.a" \
-    "$BUILD_DIR/common/libvpnlibs_common.a"
-do
-    if [[ ! -e "$archive" ]]; then
-        echo "Transitive archive not found: $archive" >&2
-        echo "Pass the build directory the artifact was installed from with --build-dir" >&2
-        exit 1
-    fi
-done
-if [[ ! -d "$GENERATORS_DIR" ]]; then
-    echo "Conan CMakeDeps generators not found: $GENERATORS_DIR" >&2
-    exit 1
-fi
-
-command -v clang >/dev/null && command -v clang++ >/dev/null || {
-    echo "clang/clang++ are required: the artifact is built with Clang + libc++" >&2
-    exit 1
-}
-
 CONSUMER_BUILD="$(mktemp -d /tmp/tt-consumer.XXXXXX)"
 
 echo "Consumer project: $CONSUMER_SRC"
 cmake -S "$CONSUMER_SRC" -B "$CONSUMER_BUILD/build" -G Ninja \
-    -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
-    -DCMAKE_C_COMPILER=clang \
-    -DCMAKE_CXX_COMPILER=clang++ \
-    -DCMAKE_CXX_FLAGS="-stdlib=libc++" \
-    -DCMAKE_PREFIX_PATH="$INSTALL_PREFIX" \
-    -DTT_DEPS_DIR="$BUILD_DIR" \
-    -DTT_GENERATORS_DIR="$GENERATORS_DIR" \
-    -DTT_RUST_BUILD_DIR="$RUST_DIR"
+    -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+    -DCMAKE_PREFIX_PATH="$INSTALL_PREFIX"
 cmake --build "$CONSUMER_BUILD/build"
 
-"$CONSUMER_BUILD/build/tt_consumer"
+if ldd "$CONSUMER_BUILD/build/tt_consumer" | grep -q 'not found'; then
+    echo "ldd reports unresolved dependencies for tt_consumer:" >&2
+    ldd "$CONSUMER_BUILD/build/tt_consumer" >&2
+    exit 1
+fi
+
+LD_LIBRARY_PATH="$INSTALL_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+    "$CONSUMER_BUILD/build/tt_consumer"
 echo "Consumer run: OK"
