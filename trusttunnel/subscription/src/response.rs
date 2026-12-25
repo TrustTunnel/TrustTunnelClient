@@ -45,9 +45,29 @@ impl SubscriptionResponse {
     }
 
     /// Overlay the subscription-owned fields of `endpoint` from this response.
-    /// `name`, `dns_upstreams` and `subscription` are left untouched; an
-    /// optional field omitted from the response resets to its default.
+    /// The creation-only fields `name` and `dns_upstreams` are filled on the
+    /// first successful fetch only, and only when the endpoint does not set
+    /// them, so later refreshes preserve local values. `subscription` is left
+    /// untouched; an optional field omitted from the response resets to its
+    /// default.
     pub fn apply_to(&self, endpoint: &mut Endpoint) {
+        let is_first_fetch = endpoint
+            .subscription
+            .as_ref()
+            .and_then(|subscription| subscription.last_fetched_at.as_deref())
+            .is_none_or(|last_fetched_at| last_fetched_at.trim().is_empty());
+        if is_first_fetch {
+            if endpoint
+                .name
+                .as_deref()
+                .is_none_or(|name| name.trim().is_empty())
+            {
+                endpoint.name = self.name.clone();
+            }
+            if endpoint.dns_upstreams.is_empty() {
+                endpoint.dns_upstreams = self.dns_upstreams.clone().unwrap_or_default();
+            }
+        }
         endpoint.hostname = self.hostname.clone();
         endpoint.addresses = vec![self.address.clone()];
         endpoint.username = self.username.clone();
@@ -101,7 +121,7 @@ impl SubscriptionResponse {
 
 #[cfg(test)]
 mod tests {
-    use trusttunnel_settings::Endpoint;
+    use trusttunnel_settings::{Endpoint, EndpointSubscription};
 
     use super::*;
 
@@ -276,13 +296,71 @@ mod tests {
         assert_eq!(ep.addresses.len(), 1);
     }
 
+    fn endpoint_with_last_fetched_at(last_fetched_at: Option<&str>) -> Endpoint {
+        Endpoint {
+            subscription: Some(EndpointSubscription {
+                url: "https://u:p@h/s".to_string(),
+                last_fetched_at: last_fetched_at.map(str::to_string),
+            }),
+            ..endpoint()
+        }
+    }
+
     #[test]
-    fn leaves_creation_only_fields_untouched() {
-        let mut ep = endpoint();
+    fn keeps_explicit_creation_only_fields() {
+        let mut ep = endpoint_with_last_fetched_at(None);
         response().apply_to(&mut ep);
         assert_eq!(ep.name.as_deref(), Some("My VPN"));
         assert_eq!(ep.dns_upstreams, vec!["tls://1.1.1.1".to_string()]);
-        assert!(ep.subscription.is_none());
+    }
+
+    #[test]
+    fn first_fetch_fills_unset_creation_only_fields() {
+        let mut ep = endpoint_with_last_fetched_at(None);
+        ep.name = None;
+        ep.dns_upstreams.clear();
+        response().apply_to(&mut ep);
+        assert_eq!(ep.name.as_deref(), Some("Ignored Name"));
+        assert_eq!(ep.dns_upstreams, vec!["tls://9.9.9.9".to_string()]);
+    }
+
+    #[test]
+    fn treats_empty_creation_only_fields_as_unset_on_first_fetch() {
+        let mut ep = endpoint_with_last_fetched_at(None);
+        ep.name = Some(String::new());
+        ep.dns_upstreams.clear();
+        response().apply_to(&mut ep);
+        assert_eq!(ep.name.as_deref(), Some("Ignored Name"));
+        assert_eq!(ep.dns_upstreams, vec!["tls://9.9.9.9".to_string()]);
+    }
+
+    #[test]
+    fn treats_blank_last_fetched_at_as_unfetched() {
+        let mut ep = endpoint_with_last_fetched_at(Some("  "));
+        ep.name = None;
+        ep.dns_upstreams.clear();
+        response().apply_to(&mut ep);
+        assert_eq!(ep.name.as_deref(), Some("Ignored Name"));
+        assert_eq!(ep.dns_upstreams, vec!["tls://9.9.9.9".to_string()]);
+    }
+
+    #[test]
+    fn subsequent_fetch_ignores_unset_creation_only_fields() {
+        let mut ep = endpoint_with_last_fetched_at(Some("2026-01-01T00:00:00Z"));
+        ep.name = None;
+        ep.dns_upstreams.clear();
+        response().apply_to(&mut ep);
+        assert!(ep.name.is_none());
+        assert!(ep.dns_upstreams.is_empty());
+        assert_eq!(ep.hostname, "new.example.com");
+    }
+
+    #[test]
+    fn subsequent_fetch_keeps_local_creation_only_fields() {
+        let mut ep = endpoint_with_last_fetched_at(Some("2026-01-01T00:00:00Z"));
+        response().apply_to(&mut ep);
+        assert_eq!(ep.name.as_deref(), Some("My VPN"));
+        assert_eq!(ep.dns_upstreams, vec!["tls://1.1.1.1".to_string()]);
     }
 
     #[test]

@@ -8,14 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- Added the Linux platform adapter C API library (`libtrusttunnel.a`, `include/trusttunnel/trusttunnel.h`) with `start`/`stop` and `start_ex`/`stop_ex` operations, VPN state callbacks, and JSON connection-info events.
 - Added the Linux adapter SDK packaging: `platform/linux/scripts/build_and_package.sh` produces the `trusttunnel-client-linux-<version>-<arch>.zip` artifact, `scripts/verify_package.sh` unpacks it and links/runs a consumer against the installed package, and the `Deploy Linux library` workflow builds and uploads it.
 
 ### Changed
-
-- `dns-libs` is updated to the version with `libevent` 2.1.13.
-- `libevent` is updated from `2.1.11` to `2.1.13`.
-- `native_libs_common` is updated from `8.2.3` to `8.2.4`.
 
 ### Deprecated
 
@@ -23,7 +18,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Fixed a crash (use-after-free) after a TLS socket with pending output was closed. Also, a TLS socket no longer reports each sent byte two times.
+
 ### Security
+
+## [1.3.2-rc.5] - 2026-12-24
+
+### Fixed
+
+- Applying a subscription for the first time now fills the endpoint `name` and `dns_upstreams` from the subscription response when they are not already set; later refreshes keep local values, so subscription-only servers created through the platform adapters get the name and DNS servers returned by the subscription while preserving user edits.
+
+## [1.3.2-rc.4] - 2026-12-23
+
+### Added
+
+- Added the Linux platform adapter C API library (`libtrusttunnel.a`, `include/trusttunnel/trusttunnel.h`) with `start`/`stop` and `start_ex`/`stop_ex` operations, VPN state callbacks, and JSON connection-info events.
+
+### Changed
+
+- `dns-libs` is updated to the version with `libevent` 2.1.13.
+- `libevent` is updated from `2.1.11` to `2.1.13`.
+- `native_libs_common` is updated from `8.2.3` to `8.2.5`.
+- `zlib` is updated from `1.3.1` to `1.4`.
 
 ## [1.3.2-rc.3] - 2026-12-14
 
@@ -605,7 +621,9 @@ For this purpose, new event `VPN_EVENT_CONNECTION_INFO` was introduced in `VpnEv
 
 - VpnLibs is now open-source.
 
-[Unreleased]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.2-rc.3...HEAD
+[Unreleased]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.2-rc.5...HEAD
+[1.3.2-rc.5]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.2-rc.4...v1.3.2-rc.5
+[1.3.2-rc.4]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.2-rc.3...v1.3.2-rc.4
 [1.3.2-rc.3]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.2-rc.2...v1.3.2-rc.3
 [1.3.2-rc.2]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.2-rc.1...v1.3.2-rc.2
 [1.3.2-rc.1]: https://github.com/TrustTunnel/TrustTunnelClient/compare/v1.3.0...v1.3.2-rc.1

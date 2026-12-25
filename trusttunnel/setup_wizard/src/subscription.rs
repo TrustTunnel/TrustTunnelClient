@@ -23,14 +23,6 @@ fn fetch_and_apply_with(
     let url = subscription.url.clone();
     let request = HttpRequest::for_endpoint(&url, candidate);
     let response = fetch_subscription(&request, transport)?;
-    // The response fills the creation-only fields only when they are unset:
-    // explicit values always win over the response.
-    if candidate.name.is_none() {
-        candidate.name = response.name.clone();
-    }
-    if candidate.dns_upstreams.is_empty() {
-        candidate.dns_upstreams = response.dns_upstreams.clone().unwrap_or_default();
-    }
     response.apply_to(candidate);
     if let Some(subscription) = &mut candidate.subscription {
         subscription.last_fetched_at = Some(utc_now_rfc3339());
@@ -189,5 +181,22 @@ mod tests {
         .unwrap();
         assert_eq!(candidate.name.as_deref(), Some("Explicit"));
         assert_eq!(candidate.dns_upstreams, vec!["tls://1.1.1.1".to_string()]);
+    }
+
+    #[test]
+    fn subsequent_fetch_ignores_creation_only_fields() {
+        let mut candidate = complete_candidate();
+        candidate.subscription.as_mut().unwrap().last_fetched_at =
+            Some("2026-01-01T00:00:00Z".to_string());
+        candidate.name = None;
+        candidate.dns_upstreams.clear();
+        fetch_and_apply_with(
+            &mut candidate,
+            &FakeTransport(Ok(body_with_creation_only_fields())),
+        )
+        .unwrap();
+        assert!(candidate.name.is_none());
+        assert!(candidate.dns_upstreams.is_empty());
+        assert_eq!(candidate.hostname, "live.example.com");
     }
 }
