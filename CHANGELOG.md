@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Added the Linux adapter SDK packaging: `platform/linux/scripts/build_and_package.sh` produces a self-contained `trusttunnel-client-linux-<version>-<arch>.zip` archive containing `libtrusttunnel.so` (all transitive dependencies and `libc++` linked in, only the four C API functions exported), `scripts/verify_package.sh` verifies its layout, exported symbols, dynamic dependencies, and a pure-C consumer, and the `Deploy Linux library` workflow builds and uploads it.
+
 ### Changed
 
 ### Deprecated

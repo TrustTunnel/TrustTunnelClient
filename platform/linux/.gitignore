@@ -1,3 +1,7 @@
 # Build directories (standalone cmake builds)
 build/
 cmake-build-*/
+
+# Packaging outputs (scripts/build_and_package.sh)
+staging/
+artifacts/

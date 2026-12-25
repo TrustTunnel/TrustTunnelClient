@@ -1,0 +1,9 @@
+{
+  global:
+    trusttunnel_start;
+    trusttunnel_start_ex;
+    trusttunnel_stop;
+    trusttunnel_stop_ex;
+  local:
+    *;
+};

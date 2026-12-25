@@ -1,0 +1,116 @@
+name: Deploy Linux library
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version override (e.g. 1.2.3). If omitted, the version comes from git describe."
+        required: false
+        type: string
+      ref:
+        description: "Git ref (SHA or branch) to build from. If omitted, uses the default checkout."
+        required: false
+        type: string
+  workflow_call:
+    inputs:
+      version:
+        description: "Version override (e.g. 1.2.3). If omitted, the version comes from git describe."
+        required: false
+        type: string
+      ref:
+        description: "Git ref (SHA or branch) to build from. If omitted, uses the default checkout."
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-linux:
+    name: Build library / Linux
+    runs-on: ubuntu-latest
+    container:
+      image: adguard/core-libs:2.15
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      arch: ${{ steps.version.outputs.arch }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref }}
+          # Full history + tags so git describe can resolve the version.
+          fetch-depth: 0
+
+      - name: Detect version and architecture
+        id: version
+        run: |
+          if [ -n "${{ inputs.version }}" ]; then
+            VERSION="${{ inputs.version }}"
+          else
+            VERSION=$(git describe --tags --match 'v*' | sed -e 's/^v//')
+          fi
+          if [ -z "$VERSION" ]; then
+            echo '::error::Failed to detect the version: pass it with the `version` input'
+            exit 1
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "arch=$(uname -m)" >> "$GITHUB_OUTPUT"
+
+      - name: Configure Conan
+        env:
+          CONAN_REPO_URL: ${{ vars.CONAN_REPO_URL }}
+        run: |
+          if [ -n "$CONAN_REPO_URL" ]; then
+            conan remote add --index 0 art "$CONAN_REPO_URL" || true
+          else
+            ./scripts/bootstrap_conan_deps.py
+          fi
+
+      - name: Build and package
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          ./platform/linux/scripts/build_and_package.sh --version "${VERSION}"
+
+      - name: Verify package
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          ARCH: ${{ steps.version.outputs.arch }}
+        run: |
+          ./platform/linux/scripts/verify_package.sh \
+            "platform/linux/artifacts/trusttunnel-client-linux-${VERSION}-${ARCH}.zip"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: trusttunnel-client-linux-${{ steps.version.outputs.arch }}
+          path: platform/linux/artifacts/*.zip
+          if-no-files-found: error
+
+  publish-linux:
+    name: Deploy library / Linux
+    if: github.repository == 'AdGuardSoftwareLimited/trusttunnel-client'
+    needs: [build-linux]
+    environment: linux-gh-packages
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: trusttunnel-client-linux-${{ needs.build-linux.outputs.arch }}
+          path: .
+
+      - name: Publish to GitHub Packages
+        env:
+          VERSION: ${{ needs.build-linux.outputs.version }}
+          ARCH: ${{ needs.build-linux.outputs.arch }}
+          TOKEN: ${{ secrets.PUBLIC_REPO_GPR_KEY }}
+        run: |
+          set -e
+          ARTIFACT_NAME="trusttunnel-client-linux-${VERSION}-${ARCH}.zip"
+          test -f "$ARTIFACT_NAME"
+          curl --fail-with-body -X PUT \
+            --upload-file "$ARTIFACT_NAME" \
+            -H "Authorization: Bearer ${TOKEN}" \
+            "https://maven.pkg.github.com/TrustTunnel/TrustTunnelClient/com/adguard/trusttunnel/trusttunnel-client-linux/${VERSION}/${ARTIFACT_NAME}"
