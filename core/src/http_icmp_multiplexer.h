@@ -18,6 +18,11 @@ struct HttpIcmpMultiplexerParameters {
     /** @return 0 in case of success, non-zero value otherwise */
     int (*send_data_callback)(ServerUpstream *upstream, uint64_t stream_id, U8View data) = nullptr;
     void (*consume_callback)(ServerUpstream *upstream, uint64_t stream_id, size_t size) = nullptr;
+    /**
+     * Reset a stream that failed a send, before the multiplexer forgets its id.
+     * Without this, a dead established request is not reopened.
+     */
+    void (*close_stream_callback)(ServerUpstream *upstream, uint64_t stream_id) = nullptr;
 };
 
 /**
