@@ -92,6 +92,7 @@ Apache 2.0
 - [Platform adapters](platform/README.md)
 - [Android adapter](platform/android/README.md)
 - [Apple adapter](platform/apple/README.md)
+- [Linux adapter](platform/linux/README.md)
 - [Windows adapter](platform/windows/README.md)
 - [Changelog](CHANGELOG.md)
 - [Verifying releases](VERIFY_RELEASES.md)

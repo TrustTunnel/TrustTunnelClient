@@ -68,8 +68,10 @@ templates; never committed.
 ## Out of scope
 
 - `scripts/install.sh` `version='…'` — a distributed installer default that runs
-  on the end user's machine (no repo / git available); it is not a build-time
-  stamp and keeps its own value.
+  on the end user's machine (no repo / git available). It is not a build-time
+  stamp. The `Prepare release` workflow updates it in the release PR for stable
+  releases; prereleases keep the previous value. The update is performed by
+  `scripts/prepare_install_script.sh`.
 - `platform/apple/TrustTunnelClient.xcodeproj/project.pbxproj` marketing/current
   version fields stay as a static local-dev default; the CI xcframework build
   overrides them via `build_framework.sh`.

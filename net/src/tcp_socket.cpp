@@ -7,7 +7,6 @@
 #include <cstring>
 #include <list>
 #include <variant>
-#include <vector>
 
 #include <event2/buffer.h>
 #include <event2/bufferevent.h>
@@ -333,10 +332,14 @@ static void on_read(struct bufferevent *bev, void *ctx) {
 
         socket->kex_group_nid = SSL_get_negotiated_group(socket->ssl.get());
 
+        // The filter below reports sent plaintext bytes. The plain bufferevent must not report the ciphertext:
+        // it can outlive the socket when the filter is passed to `socket_manager_complete_write()`.
+        evbuffer_remove_cb(bufferevent_get_output(socket->bev), &on_sent_event, socket);
         bufferevent *bev_ssl =
                 bufferevent_openssl_filter_new(vpn_event_loop_get_base(socket->parameters.ev_loop), socket->bev,
                         socket->ssl.release(), BUFFEREVENT_SSL_OPEN, BEV_OPT_DEFER_CALLBACKS | BEV_OPT_CLOSE_ON_FREE);
         if (!bev_ssl) {
+            evbuffer_add_cb(bufferevent_get_output(socket->bev), &on_sent_event, socket);
             error = {.code = -1, .text = "bufferevent_openssl_filter_new failed"};
             handler.handler(handler.arg, TCP_SOCKET_EVENT_ERROR, &error);
             return;

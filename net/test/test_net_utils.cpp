@@ -83,7 +83,8 @@ TEST(NetUtils, JA4TlsProfiles) {
             {ag::tls::TlsClientProfile::SAFARI, "Safari", "t13d2013h2_a09f3c656075_7f0f34a4126d", true},
             // Reference captured from Firefox 159.0.1 (November 2026).
             {ag::tls::TlsClientProfile::FIREFOX, "Firefox", "t13d1517h2_8daaf6152771_3cbfd9057e0d", true},
-            {ag::tls::TlsClientProfile::OKHTTP, "OkHttp", "t13d1613h2_46e7e9700bed_eca864cca44a", true},
+            // Reference matches OkHttp 5.3.0 on Android 16 (NLC 8.2.5), which omits 3DES.
+            {ag::tls::TlsClientProfile::OKHTTP, "OkHttp", "t13d1513h2_8daaf6152771_eca864cca44a", true},
             // The default openssl s_client sends no ALPN, so its JA4 is measured without one.
             {ag::tls::TlsClientProfile::OPENSSL_DEFAULT, "OpenSSL", "t13d301100_1d37bd780c83_8e6e362c5eac", false},
     };

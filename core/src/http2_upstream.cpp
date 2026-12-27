@@ -540,7 +540,7 @@ bool Http2Upstream::open_session(std::optional<Millis> timeout) {
     SocketAddress sa_peer(config->endpoint->address);
     TcpSocketConnectParameters param = {
             .peer = &sa_peer,
-            .ssl = ssl.release(),
+            .ssl = ssl.get(),
             .anti_dpi = config->anti_dpi,
     };
 
@@ -548,6 +548,9 @@ bool Http2Upstream::open_session(std::optional<Millis> timeout) {
     if (error.code != 0) {
         log_upstream(this, err, "Failed to connect to endpoint: {} ({})", safe_to_string_view(error.text), error.code);
         m_socket.reset();
+    } else {
+        // NOLINTNEXTLINE(bugprone-unused-return-value)
+        (void) ssl.release(); // Now owned by the socket
     }
 
     return error.code == 0;

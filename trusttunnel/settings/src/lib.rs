@@ -1,8 +1,18 @@
 use serde::{Deserialize, Serialize};
 use trusttunnel_deeplink::{DeepLinkConfig, Protocol, TlsProfile};
 
+pub mod composer;
+pub mod settings;
+pub mod template_settings;
+
+pub use settings::{Listener, Settings, SocksListener, TunListener};
+
 /// Endpoint connection settings. Shared by `setup_wizard` and `deeplink-ffi`.
-#[derive(Default, Deserialize, PartialEq, Serialize)]
+///
+/// Parsing is just parsing: every field is optional. Validation is separate,
+/// see [`Endpoint::validate`].
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
 pub struct Endpoint {
     pub hostname: String,
     pub addresses: Vec<String>,
@@ -30,11 +40,70 @@ pub struct Endpoint {
     pub dns_upstreams: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_subscription",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub subscription: Option<EndpointSubscription>,
+}
+
+/// Read a subscription with an empty `url` as no subscription: the settings
+/// template writes the table that way to document the setting while unused.
+fn deserialize_subscription<'de, D>(
+    deserializer: D,
+) -> Result<Option<EndpointSubscription>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let subscription = Option::<EndpointSubscription>::deserialize(deserializer)?;
+    Ok(subscription.filter(|subscription| !subscription.url.is_empty()))
+}
+
+/// Subscription settings for keeping the endpoint parameters up to date.
+/// Refresh with `trusttunnel_client --refresh`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct EndpointSubscription {
+    /// HTTPS URL of the subscription document, optionally with embedded
+    /// HTTP Basic Auth credentials.
+    pub url: String,
+    /// Time of the last successful fetch, RFC 3339 UTC. Absent when the
+    /// subscription has never been fetched successfully.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_fetched_at: Option<String>,
 }
 
 impl Endpoint {
     pub fn doc() -> &'static str {
         "VPN server endpoint settings"
+    }
+
+    /// Name of the first field required to connect that is missing or empty.
+    ///
+    /// Keep the set in sync with `DeepLinkConfig::validate()` in `trusttunnel-deeplink`.
+    fn missing_required_field(&self) -> Option<&'static str> {
+        if self.hostname.is_empty() {
+            return Some("hostname");
+        }
+        if self.addresses.is_empty() || !self.addresses.iter().all(|address| !address.is_empty()) {
+            return Some("addresses");
+        }
+        if self.username.is_empty() {
+            return Some("username");
+        }
+        if self.password.is_empty() {
+            return Some("password");
+        }
+        None
+    }
+
+    /// Validate that every field required to connect is set. The error names
+    /// the field, never its value.
+    pub fn validate(&self) -> Result<(), String> {
+        match self.missing_required_field() {
+            Some(field) => Err(format!("missing required field '{field}'")),
+            None => Ok(()),
+        }
     }
 
     pub fn default_has_ipv6() -> bool {
@@ -57,6 +126,14 @@ impl Endpoint {
             "default" => "boringssl",
             other => other,
         }
+    }
+
+    /// Return whether `profile` names a TLS ClientHello profile accepted by
+    /// the client loader. A deprecated alias is accepted and canonicalized.
+    pub fn is_valid_tls_profile(profile: &str) -> bool {
+        Endpoint::canonical_tls_profile(profile)
+            .parse::<TlsProfile>()
+            .is_ok()
     }
 
     pub fn default_anti_dpi() -> bool {
@@ -101,7 +178,9 @@ impl Endpoint {
 
     pub fn doc_skip_verification() -> &'static str {
         "Skip the endpoint certificate verification?\n\
-         That is, any certificate is accepted with this one set to true."
+         That is, any certificate is accepted with this one set to true.\n\
+         When the subscription URL host equals `hostname`, the policy also applies\n\
+         to the subscription fetch."
     }
 
     pub fn doc_certificate() -> &'static str {
@@ -141,6 +220,14 @@ impl Endpoint {
            * sdns://... -- DNS stamp (see https://dnscrypt.info/stamps-specifications)\n\
            * quic://dns.adguard.com:8853 -- DNS-over-QUIC"
     }
+
+    pub fn doc_subscription() -> &'static str {
+        "Subscription settings.\n\
+         `url` is an HTTPS subscription document URL, optionally with embedded credentials;\n\
+         leave it empty to disable the subscription.\n\
+         Run `trusttunnel_client --refresh` to pull the endpoint parameters from it;\n\
+         on Linux and macOS, a running client reloads the configuration on SIGHUP."
+    }
 }
 
 /// Convert a decoded [`DeepLinkConfig`] into an [`Endpoint`] ready for TOML
@@ -174,6 +261,10 @@ pub fn endpoint_from_deeplink_config(config: DeepLinkConfig) -> Result<Endpoint,
         custom_sni: config.custom_sni.unwrap_or_default(),
         dns_upstreams: config.dns_upstreams,
         name: config.name,
+        subscription: config.subscription_url.map(|url| EndpointSubscription {
+            url,
+            last_fetched_at: None,
+        }),
     })
 }
 
@@ -186,6 +277,10 @@ pub fn endpoint_from_deeplink_config(config: DeepLinkConfig) -> Result<Endpoint,
 ///
 /// The deep-link format carries only a client random prefix, not a mask, so
 /// a `prefix/mask` value is exported as its prefix.
+///
+/// The subscription URL is exported so that the importing client can keep
+/// the endpoint up to date. The last-fetch time is local state and is not
+/// exported.
 pub fn deeplink_config_from_endpoint(endpoint: &Endpoint) -> Result<DeepLinkConfig, String> {
     let certificate = match endpoint.certificate.as_deref() {
         Some(pem) if !pem.is_empty() => {
@@ -226,7 +321,10 @@ pub fn deeplink_config_from_endpoint(endpoint: &Endpoint) -> Result<DeepLinkConf
         anti_dpi: endpoint.anti_dpi,
         name: endpoint.name.as_deref().and_then(non_empty),
         dns_upstreams: endpoint.dns_upstreams.clone(),
-        subscription_url: None,
+        subscription_url: endpoint
+            .subscription
+            .as_ref()
+            .and_then(|subscription| non_empty(&subscription.url)),
     })
 }
 
@@ -237,6 +335,11 @@ fn non_empty(value: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(serde::Deserialize, serde::Serialize)]
+    struct EndpointWrapper {
+        endpoint: Endpoint,
+    }
 
     #[test]
     fn test_deeplink_field_mapping() {
@@ -310,6 +413,16 @@ mod tests {
     }
 
     #[test]
+    fn empty_subscription_url_reads_as_no_subscription() {
+        let wrapper: EndpointWrapper = toml::from_str(
+            "[endpoint]\nhostname = \"h\"\naddresses = []\nusername = \"u\"\npassword = \"p\"\n\n\
+             [endpoint.subscription]\nurl = \"\"\n",
+        )
+        .unwrap();
+        assert_eq!(wrapper.endpoint.subscription, None);
+    }
+
+    #[test]
     fn test_tls_profile_names_match_client_loader() {
         // Keep the names in sync with TLS_PROFILE_MAP in trusttunnel/src/config.cpp.
         for (name, profile) in [
@@ -337,6 +450,29 @@ mod tests {
             let config = deeplink_config_from_endpoint(&endpoint).unwrap();
             let expected = (profile != TlsProfile::Chrome).then_some(profile);
             assert_eq!(config.tls_profile, expected);
+        }
+    }
+
+    #[test]
+    fn test_is_valid_tls_profile_accepts_known_names_and_alias() {
+        for name in [
+            "chrome",
+            "chrome_canary",
+            "safari",
+            "firefox",
+            "okhttp",
+            "openssl",
+            "boringssl",
+            "default",
+        ] {
+            assert!(Endpoint::is_valid_tls_profile(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn test_is_valid_tls_profile_rejects_unknown_names() {
+        for name in ["", "netscape", "Chrome", "chrome-canary"] {
+            assert!(!Endpoint::is_valid_tls_profile(name), "{name}");
         }
     }
 
@@ -426,6 +562,174 @@ mod tests {
         assert_eq!(ep.name, Some("Example VPN".to_string()));
     }
 
+    #[test]
+    fn test_subscription_roundtrip() {
+        let toml_str = r#"
+[endpoint]
+hostname = "vpn.example.com"
+addresses = ["1.2.3.4:443"]
+username = "alice"
+password = "s3cr3t"
+
+[endpoint.subscription]
+url = "https://u:p@vpn.example.com/subscription"
+last_fetched_at = "2026-07-28T12:00:00Z"
+"#;
+        let endpoint: Endpoint = toml::from_str::<EndpointWrapper>(toml_str)
+            .map(|w| w.endpoint)
+            .unwrap();
+        let subscription = endpoint.subscription.as_ref().unwrap();
+        assert_eq!(subscription.url, "https://u:p@vpn.example.com/subscription");
+        assert_eq!(
+            subscription.last_fetched_at.as_deref(),
+            Some("2026-07-28T12:00:00Z")
+        );
+
+        let serialized = toml::to_string(&EndpointWrapper { endpoint }).unwrap();
+        assert!(serialized.contains("[endpoint.subscription]"));
+        assert!(serialized.contains("last_fetched_at"));
+    }
+
+    #[test]
+    fn test_subscription_absent_by_default() {
+        let toml_str = r#"
+[endpoint]
+hostname = "vpn.example.com"
+addresses = ["1.2.3.4:443"]
+username = "alice"
+password = "s3cr3t"
+"#;
+        let endpoint: Endpoint = toml::from_str::<EndpointWrapper>(toml_str)
+            .map(|w| w.endpoint)
+            .unwrap();
+        assert!(endpoint.subscription.is_none());
+        let serialized = toml::to_string(&EndpointWrapper { endpoint }).unwrap();
+        assert!(!serialized.contains("subscription"));
+    }
+
+    // Parsing is parsing: a fragment may carry the subscription URL only.
+    #[test]
+    fn subscription_url_only_fragment_deserializes() {
+        let toml_str = r#"
+# The set of endpoint connection settings
+[endpoint]
+
+[endpoint.subscription]
+url = "https://u:p@vpn.example.com/subscription"
+"#;
+        let endpoint: Endpoint = toml::from_str::<EndpointWrapper>(toml_str)
+            .map(|w| w.endpoint)
+            .unwrap();
+        assert_eq!(
+            endpoint.subscription.as_ref().unwrap().url,
+            "https://u:p@vpn.example.com/subscription"
+        );
+        assert!(endpoint.hostname.is_empty());
+        assert!(endpoint.addresses.is_empty());
+        assert!(endpoint.username.is_empty());
+        assert!(endpoint.password.is_empty());
+        assert!(endpoint.has_ipv6); // the field-level default beats the container one
+        assert!(endpoint.validate().is_err());
+    }
+
+    #[test]
+    fn validate_names_the_first_missing_field() {
+        fn check(field: &str, mutate: impl FnOnce(&mut Endpoint)) {
+            let mut endpoint = sample_endpoint();
+            mutate(&mut endpoint);
+            assert_eq!(
+                endpoint.validate().unwrap_err(),
+                format!("missing required field '{field}'")
+            );
+        }
+
+        assert_eq!(sample_endpoint().validate(), Ok(()));
+        check("hostname", |e| e.hostname.clear());
+        check("addresses", |e| e.addresses.clear());
+        check("addresses", |e| e.addresses.push(String::new()));
+        check("username", |e| e.username.clear());
+        check("password", |e| e.password.clear());
+        check("password", |e| {
+            // A subscription URL does not excuse a missing field.
+            e.subscription = Some(EndpointSubscription {
+                url: "https://vpn.example.com/subscription".into(),
+                last_fetched_at: None,
+            });
+            e.password.clear();
+        });
+    }
+
+    #[test]
+    fn deeplink_export_without_a_subscription_url_requires_the_connect_fields() {
+        let mut endpoint = sample_endpoint();
+        endpoint.addresses = vec![];
+        let config = deeplink_config_from_endpoint(&endpoint).unwrap();
+        let error = trusttunnel_deeplink::encode(&config)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("addresses"), "unexpected: {error}");
+    }
+
+    #[test]
+    fn deeplink_export_accepts_a_subscription_url_only_endpoint() {
+        let endpoint = Endpoint {
+            subscription: Some(EndpointSubscription {
+                url: "https://u:p@vpn.example.com/subscription".into(),
+                last_fetched_at: None,
+            }),
+            ..Endpoint::default()
+        };
+        let config = deeplink_config_from_endpoint(&endpoint).unwrap();
+        let uri = trusttunnel_deeplink::encode(&config).unwrap();
+        let decoded = trusttunnel_deeplink::decode(&uri).unwrap();
+        assert_eq!(
+            decoded.subscription_url.as_deref(),
+            Some("https://u:p@vpn.example.com/subscription")
+        );
+    }
+
+    #[test]
+    fn subscription_url_scheme_is_left_to_the_encoder() {
+        let mut endpoint = sample_endpoint();
+        endpoint.subscription = Some(EndpointSubscription {
+            url: "http://vpn.example.com/subscription".into(),
+            last_fetched_at: None,
+        });
+        let config = deeplink_config_from_endpoint(&endpoint).unwrap();
+        let error = trusttunnel_deeplink::encode(&config)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("https"), "unexpected: {error}");
+    }
+
+    #[test]
+    fn test_deeplink_maps_subscription_url() {
+        let config = DeepLinkConfig {
+            hostname: None,
+            addresses: vec![],
+            username: None,
+            password: None,
+            client_random_prefix: None,
+            client_random_auth_key: None,
+            tls_profile: None,
+            custom_sni: None,
+            has_ipv6: true,
+            skip_verification: false,
+            certificate: None,
+            upstream_protocol: Protocol::Http2,
+            anti_dpi: false,
+            name: None,
+            dns_upstreams: vec![],
+            subscription_url: Some("https://u:p@vpn.example.com/subscription".to_string()),
+        };
+        let ep = endpoint_from_deeplink_config(config).unwrap();
+        assert_eq!(
+            ep.subscription.as_ref().map(|s| s.url.as_str()),
+            Some("https://u:p@vpn.example.com/subscription")
+        );
+        assert!(ep.subscription.as_ref().unwrap().last_fetched_at.is_none());
+    }
+
     // Two-certificate PEM chain: leaf (CN=vpn.example.com) + CA (CN=Test CA)
     const TEST_CERT_CHAIN_PEM: &str = "\
 -----BEGIN CERTIFICATE-----\n\
@@ -483,6 +787,7 @@ omxU7kknZApM\n\
             custom_sni: "sni.example.com".into(),
             dns_upstreams: vec!["tls://dns.adguard-dns.com".into()],
             name: Some("Example VPN".into()),
+            subscription: None,
         }
     }
 
@@ -512,6 +817,28 @@ omxU7kknZApM\n\
     }
 
     #[test]
+    fn test_deeplink_config_from_endpoint_maps_subscription_url() {
+        let mut endpoint = sample_endpoint();
+        endpoint.subscription = Some(EndpointSubscription {
+            url: "https://u:p@vpn.example.com/subscription".into(),
+            last_fetched_at: Some("2026-01-02T03:04:05Z".into()),
+        });
+
+        let config = deeplink_config_from_endpoint(&endpoint).unwrap();
+        assert_eq!(
+            config.subscription_url.as_deref(),
+            Some("https://u:p@vpn.example.com/subscription")
+        );
+
+        endpoint.subscription = Some(EndpointSubscription {
+            url: String::new(),
+            last_fetched_at: None,
+        });
+        let config = deeplink_config_from_endpoint(&endpoint).unwrap();
+        assert_eq!(config.subscription_url, None);
+    }
+
+    #[test]
     fn test_deeplink_config_from_endpoint_omits_empty_optionals() {
         let endpoint = Endpoint {
             hostname: "vpn.example.com".into(),
@@ -530,6 +857,7 @@ omxU7kknZApM\n\
         assert_eq!(config.custom_sni, None);
         assert_eq!(config.certificate, None);
         assert_eq!(config.name, None);
+        assert_eq!(config.subscription_url, None);
         assert!(config.dns_upstreams.is_empty());
         assert_eq!(config.upstream_protocol, Protocol::Http2);
         assert!(config.has_ipv6);
@@ -639,6 +967,12 @@ omxU7kknZApM\n\
             custom_sni: "sni.example.com".into(),
             dns_upstreams: vec!["tls://dns.adguard-dns.com".into(), "8.8.8.8:53".into()],
             name: Some("Example VPN".into()),
+            // The deep-link carries only the subscription URL; the last-fetch
+            // time is local state, so it must stay absent for a full round-trip.
+            subscription: Some(EndpointSubscription {
+                url: "https://u:p@vpn.example.com/subscription".into(),
+                last_fetched_at: None,
+            }),
         };
 
         // Export the settings as a deep-link.

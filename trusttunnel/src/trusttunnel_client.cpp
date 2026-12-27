@@ -2,9 +2,11 @@
 #include <condition_variable>
 #include <csignal>
 #include <cstring>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -26,6 +28,7 @@
 #include "vpn/trusttunnel/auto_network_monitor.h"
 #include "vpn/trusttunnel/client.h"
 #include "vpn/trusttunnel/config.h"
+#include "vpn/trusttunnel/subscription_refresh.h"
 #include "vpn/trusttunnel/version.h"
 
 #ifdef __mips__
@@ -34,10 +37,6 @@
 
 #ifdef __APPLE__
 #include "AppleSleepNotifier.h"
-#endif
-
-#ifdef _WIN32
-#include <filesystem>
 #endif
 
 #ifdef __linux__
@@ -52,7 +51,10 @@ static const ag::Logger g_logger("TRUSTTUNNEL_CLIENT_APP");
 static std::atomic_bool keep_running{true};
 static std::condition_variable g_waiter;
 static std::mutex g_waiter_mutex;
-static std::weak_ptr<TrustTunnelClient> g_client;
+// Valid config reloaded on SIGHUP to restart the client with, guarded by `g_waiter_mutex`
+static std::optional<TrustTunnelConfig> g_reloaded_config;
+// Serializes client calls from the main, network monitor and sleep notifier threads
+static std::mutex g_client_mutex;
 
 static std::function<void(SocketProtectEvent *)> get_protect_socket_callback(const TrustTunnelConfig &config);
 static std::function<void(VpnVerifyCertificateEvent *)> get_verify_certificate_callback();
@@ -75,26 +77,59 @@ static void stop_trusttunnel_client() {
     g_waiter.notify_all();
 }
 
+static std::optional<TrustTunnelConfig> load_config(
+        const std::string &config_path, const cxxopts::ParseResult &cli_args) {
+    toml::parse_result parse_result = toml::parse_file(config_path);
+    if (!parse_result) {
+        errlog(g_logger, "Failed parsing configuration: {}", parse_result.error().description());
+        return std::nullopt;
+    }
+
+    std::optional config = TrustTunnelConfig::build_config(parse_result.table());
+    if (!config) {
+        errlog(g_logger, "Failed to parse config");
+        return std::nullopt;
+    }
+    if (!TrustTunnelCliUtils::apply_cmd_args(*config, cli_args)) {
+        return std::nullopt;
+    }
+    return config;
+}
+
+#ifndef _WIN32
+static std::string g_config_path;
+static const cxxopts::ParseResult *g_cli_args = nullptr;
+
+static void reload_client_config() {
+    infolog(g_logger, "Reloading configuration after SIGHUP");
+    std::optional config = load_config(g_config_path, *g_cli_args);
+    if (!config) {
+        errlog(g_logger, "Keeping the previous configuration");
+        return;
+    }
+    {
+        std::lock_guard lock(g_waiter_mutex);
+        g_reloaded_config = std::move(config);
+    }
+    g_waiter.notify_all();
+}
+#endif // _WIN32
+
 static void sighandler(int sig) {
     signal(SIGINT, SIG_DFL);
     signal(SIGTERM, SIG_DFL);
 
-    if (auto client = g_client.lock()) {
+    // The handler must not depend on the client being alive: it is torn down
+    // and rebuilt between sessions, and a signal that lands in that window is
+    // still a valid reload/stop request. Recording it is enough; the main
+    // thread performs the restart or shutdown.
 #ifndef _WIN32
-        if (sig == SIGHUP) {
-            client->notify_network_change(ag::VPN_NS_NOT_CONNECTED);
-            std::thread t([client]() {
-                std::this_thread::sleep_for(std::chrono::seconds(1));
-                client->notify_network_change(ag::VPN_NS_CONNECTED);
-            });
-            t.detach();
-            return;
-        }
-#endif
-        stop_trusttunnel_client();
-    } else {
-        exit(1);
+    if (sig == SIGHUP) {
+        reload_client_config();
+        return;
     }
+#endif
+    stop_trusttunnel_client();
 }
 
 static void setup_sighandler() {
@@ -135,8 +170,6 @@ int main(int argc, char **argv) {
         return trusttunnel_client_run_setup_wizard(setup_args.data(), setup_args.size());
     }
 
-    setup_sighandler();
-
     cxxopts::Options args("trusttunnel_client", "TrustTunnel console client");
     // clang-format off
     args.add_options()
@@ -144,6 +177,7 @@ int main(int argc, char **argv) {
             ("s", "Skip verify certificate", cxxopts::value<bool>()->default_value("false"))
             ("c,config", "Config file name.", cxxopts::value<std::string>()->default_value(std::string(DEFAULT_CONFIG_FILE)))
             ("l,loglevel", "Logging level. Possible values: error, warn, info, debug, trace.", cxxopts::value<std::string>()->default_value("info"))
+            ("refresh", "Refresh the endpoint parameters from the subscription URL and exit")
             ("n,name", "Human-readable server display name for the deep-link. Overrides the configuration value.", cxxopts::value<std::string>()->default_value(""))
             ("export-deeplink", "Print the configured endpoint as a tt:// deep-link and exit", cxxopts::value<bool>()->default_value("false"))
             ("setup-wizard", "Run the setup wizard (must be the first argument)", cxxopts::value<bool>()->default_value("false"))
@@ -167,6 +201,10 @@ int main(int argc, char **argv) {
         // `{""}` mean print only options from default options group
         std::cout << args.help({""}) << '\n';
         return 1;
+    }
+
+    if (result.count("refresh")) {
+        return ag::run_subscription_refresh(result["config"].as<std::string>());
     }
 
     if (result["setup-wizard"].as<bool>()) {
@@ -237,22 +275,8 @@ static int export_deeplink(const std::string &config_path, std::string_view name
     return 0;
 }
 
-int run_client(const cxxopts::ParseResult &cli_args) {
-    toml::parse_result parse_result = toml::parse_file(cli_args["config"].as<std::string>());
-    if (!parse_result) {
-        errlog(g_logger, "Failed parsing configuration: {}", parse_result.error().description());
-        return 1;
-    }
-
-    std::optional config_res = TrustTunnelConfig::build_config(parse_result.table());
-    if (!config_res) {
-        errlog(g_logger, "Failed to parse config");
-        return 1;
-    }
-    auto &config = *config_res;
-    if (!TrustTunnelCliUtils::apply_cmd_args(config, cli_args)) {
-        return 1;
-    }
+// Run the client with `config` until the app stops or a config is reloaded
+static int run_session(TrustTunnelConfig config) {
     ag::Logger::set_log_level(config.loglevel);
 
     vpn_post_quantum_group_set_enabled(config.post_quantum_group_enabled);
@@ -270,22 +294,29 @@ int run_client(const cxxopts::ParseResult &cli_args) {
     }
 
     auto client = std::make_shared<TrustTunnelClient>(std::move(config), std::move(callbacks));
-    g_client = client;
-    AutoNetworkMonitor network_monitor(client.get(), std::move(bound_if));
+    AutoNetworkMonitor network_monitor(
+            [client = client.get()](VpnNetworkState state) {
+                std::lock_guard lock(g_client_mutex);
+                client->notify_network_change(state);
+            },
+            std::move(bound_if));
     if (!network_monitor.start()) {
         errlog(g_logger, "Failed to start network monitor");
         return 1;
     }
 
-    auto res = client->set_system_dns();
-    if (res) {
-        errlog(g_logger, "{}", res->str());
-        return 1;
-    }
-    res = client->connect(TrustTunnelClient::AutoSetup{}, TrustTunnelClient::ConnectOptions{});
-    if (res) {
-        errlog(g_logger, "{}", res->str());
-        return 1;
+    {
+        std::lock_guard lock(g_client_mutex);
+        auto res = client->set_system_dns();
+        if (res) {
+            errlog(g_logger, "{}", res->str());
+            return 1;
+        }
+        res = client->connect(TrustTunnelClient::AutoSetup{}, TrustTunnelClient::ConnectOptions{});
+        if (res) {
+            errlog(g_logger, "{}", res->str());
+            return 1;
+        }
     }
 
 #ifdef _WIN32
@@ -298,20 +329,24 @@ int run_client(const cxxopts::ParseResult &cli_args) {
     auto sleep_notifier = std::make_unique<AppleSleepNotifier>(
             [client_weak = std::weak_ptr(client)] {
                 if (auto client = client_weak.lock()) {
+                    std::lock_guard lock(g_client_mutex);
                     client->notify_sleep();
                 }
             },
             [client_weak = std::weak_ptr(client)] {
                 if (auto client = client_weak.lock()) {
+                    std::lock_guard lock(g_client_mutex);
                     client->notify_wake();
                 }
             });
 #endif
 
-    std::unique_lock<std::mutex> lock(g_waiter_mutex);
-    g_waiter.wait(lock, []() {
-        return !keep_running.load();
-    });
+    {
+        std::unique_lock<std::mutex> lock(g_waiter_mutex);
+        g_waiter.wait(lock, []() {
+            return !keep_running.load() || g_reloaded_config.has_value();
+        });
+    }
 
 #ifdef __APPLE__
     sleep_notifier.reset();
@@ -320,6 +355,37 @@ int run_client(const cxxopts::ParseResult &cli_args) {
     network_monitor.stop();
     client->disconnect();
 
+    return 0;
+}
+
+int run_client(const cxxopts::ParseResult &cli_args) {
+#ifdef _WIN32
+    const std::string config_path = cli_args["config"].as<std::string>();
+#else
+    const std::string config_path =
+            std::filesystem::absolute(cli_args["config"].as<std::string>()).lexically_normal().string();
+    g_config_path = config_path;
+    g_cli_args = &cli_args;
+#endif
+    // Only the long-running client handles stop and reload requests: one-shot commands keep
+    // the default signal behaviour. Starting the signal thread after the reload inputs are set
+    // makes them visible to it without locking.
+    setup_sighandler();
+
+    std::optional config = load_config(config_path, cli_args);
+    if (!config) {
+        return 1;
+    }
+    while (keep_running) {
+        if (int ret = run_session(std::move(*config)); ret != 0) {
+            return ret;
+        }
+        std::lock_guard lock(g_waiter_mutex);
+        if (!g_reloaded_config) {
+            break;
+        }
+        config = std::exchange(g_reloaded_config, std::nullopt);
+    }
     return 0;
 }
 
@@ -397,7 +463,10 @@ static std::function<void(VpnStateChangedEvent *)> get_state_changed_callback() 
             if (event->error.code != 0) {
                 errlog(g_logger, "Error: {} {}", event->error.code, safe_to_string_view(event->error.text));
             }
-            stop_trusttunnel_client();
+            if (std::lock_guard lock(g_waiter_mutex); !g_reloaded_config) {
+                // Do not stop the client if DISCONNECTED is a result of reloading the config
+                stop_trusttunnel_client();
+            }
             break;
         case VPN_SS_WAITING_RECOVERY:
             infolog(g_logger, "Waiting recovery: to next={}ms error={} {}",

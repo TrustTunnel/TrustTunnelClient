@@ -70,6 +70,14 @@ public:
         touch_prefs();
         if (m_store) {
             SCDynamicStoreSetDispatchQueue(m_store, nullptr);
+            // Detaching the queue does not cancel the callbacks that are already
+            // scheduled on it. They capture `this` through `context.info`, so
+            // wait for them to finish before this object goes away, otherwise a
+            // late callback dereferences freed memory.
+            if (m_queue) {
+                dispatch_sync(m_queue, ^{
+                });
+            }
             CFRelease(m_store);
             m_store = nullptr;
         }

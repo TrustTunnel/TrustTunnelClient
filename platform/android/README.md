@@ -1,5 +1,9 @@
 # TrustTunnel Client Android adapter
 
+## Subscription API
+
+`Subscription.fetchAndApply(endpointToml)` returns the updated `[endpoint]` TOML or throws a `SubscriptionException`. `SubscriptionException.code` is a stable machine-readable failure code (see [Subscription error codes](../README.md#subscription-error-codes)) and `SubscriptionException.message` is a diagnostic that never contains the subscription URL or credentials. The call blocks for the network request, so run it off the UI thread.
+
 ## Build Instructions
 
 ### Prerequisites

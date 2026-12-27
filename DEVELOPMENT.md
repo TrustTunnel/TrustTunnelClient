@@ -371,7 +371,7 @@ the [TrustTunnel Endpoint repository](https://github.com/TrustTunnel/TrustTunnel
 
 ## Platform adapters
 
-This repository also contains the adapters to the TrustTunnel libraries for Android, Apple and Windows.
+This repository also contains the adapters to the TrustTunnel libraries for Android, Apple, Linux and Windows.
 Check [platform/README.md](platform/README.md) for details
 
 ## See also
@@ -381,6 +381,7 @@ Check [platform/README.md](platform/README.md) for details
 - [Platform adapters](platform/README.md)
 - [Android adapter](platform/android/README.md)
 - [Apple adapter](platform/apple/README.md)
+- [Linux adapter](platform/linux/README.md)
 - [Windows adapter](platform/windows/README.md)
 - [Changelog](CHANGELOG.md)
 - [License](LICENSE)

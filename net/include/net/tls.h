@@ -2,6 +2,7 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "vpn/platform.h" // Unbreak Windows builddows
 
@@ -31,6 +32,7 @@ struct TlsReader {
     U8View buf;
     std::string_view tls_hostname;
     std::string x509_subject_common_name;
+    std::vector<uint8_t> hshake_data; // owns a handshake message split across records
 };
 
 extern "C" {

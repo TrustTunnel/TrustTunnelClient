@@ -93,6 +93,18 @@ class NativeCommunicationPigeonCodec: FlutterStandardMessageCodec, @unchecked Se
 protocol NativeVpnInterface {
   func start(config: String) throws
   func stop() throws
+  /// Fetch the subscription document from the URL in the `[endpoint.subscription]`
+  /// table of the given `[endpoint]` TOML fragment and return the updated
+  /// fragment. Blocks for the duration of the request.
+  ///
+  /// Throws a `PlatformException` whose `code` is a stable machine-readable
+  /// failure code and whose `message` is a human-readable diagnostic. The code
+  /// is one of `no_subscription`, `invalid_url`, `invalid_credentials`,
+  /// `subscription_disabled`, `server_error`, `network_error`,
+  /// `invalid_document`, `unsupported_version`, `invalid_config`, or
+  /// `internal_error`; the message never contains the
+  /// subscription URL or credentials.
+  func fetchAndApplySubscription(endpointToml: String) throws -> String
   /// Export log files from the VPN process(es).
   ///
   /// Returns a list of absolute paths to snapshot files in a temporary
@@ -135,6 +147,32 @@ class NativeVpnInterfaceSetup {
       }
     } else {
       stopChannel.setMessageHandler(nil)
+    }
+    /// Fetch the subscription document from the URL in the `[endpoint.subscription]`
+    /// table of the given `[endpoint]` TOML fragment and return the updated
+    /// fragment. Blocks for the duration of the request.
+    ///
+    /// Throws a `PlatformException` whose `code` is a stable machine-readable
+    /// failure code and whose `message` is a human-readable diagnostic. The code
+    /// is one of `no_subscription`, `invalid_url`, `invalid_credentials`,
+    /// `subscription_disabled`, `server_error`, `network_error`,
+    /// `invalid_document`, `unsupported_version`, `invalid_config`, or
+    /// `internal_error`; the message never contains the
+    /// subscription URL or credentials.
+    let fetchAndApplySubscriptionChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.com_adguard_testapp.NativeVpnInterface.fetchAndApplySubscription\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      fetchAndApplySubscriptionChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let endpointTomlArg = args[0] as! String
+        do {
+          let result = try api.fetchAndApplySubscription(endpointToml: endpointTomlArg)
+          reply(wrapResult(result))
+        } catch {
+          reply(wrapError(error))
+        }
+      }
+    } else {
+      fetchAndApplySubscriptionChannel.setMessageHandler(nil)
     }
     /// Export log files from the VPN process(es).
     ///
