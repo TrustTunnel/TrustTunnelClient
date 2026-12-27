@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.VpnService
+import android.os.Build
 import android.os.Bundle
 import android.view.Surface
 import java.util.concurrent.TimeoutException
@@ -21,7 +22,7 @@ class VpnPrepareActivity : Activity() {
 
         // We lock an activity orientation to save the state of previous activity
         try {
-            when (windowManager.defaultDisplay.rotation) {
+            when (displayRotation()) {
                 Surface.ROTATION_180 -> requestedOrientation =
                     ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
 
@@ -37,6 +38,19 @@ class VpnPrepareActivity : Activity() {
         } catch (th: Throwable) {
             LOG.error("Cannot request orientation", th)
         }
+    }
+
+    // Context.getDisplay() is this window's display. It exists from API 30.
+    // Display.DEFAULT_DISPLAY is the primary display, which can be another screen.
+    private fun displayRotation(): Int {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val current = display
+            if (current != null) {
+                return current.rotation
+            }
+        }
+        @Suppress("DEPRECATION")
+        return windowManager.defaultDisplay.rotation
     }
 
     override fun onStart() {
