@@ -172,6 +172,7 @@ evutil_socket_t ag::VpnLinuxTunnel::tun_open() {
 }
 
 void ag::VpnLinuxTunnel::setup_if() {
+    m_ipv4_prefsrc.clear();
     // Move interface to network namespace if specified
     if (!m_netns.empty()) {
         if (!sys_cmd_bool(
@@ -184,12 +185,13 @@ void ag::VpnLinuxTunnel::setup_if() {
 
     if (!m_settings->use_existing) {
         // Set the interface address (in netns if specified)
-        if (!sys_cmd_netns(m_netns,
-                    AG_FMT("ip addr add {} dev {}",
-                            tunnel_utils::get_address_for_index(m_settings->ipv4_address, m_if_index).to_string(),
-                            m_tun_name))) {
+        const ag::CidrRange ipv4_address = tunnel_utils::get_address_for_index(m_settings->ipv4_address, m_if_index);
+        if (!sys_cmd_netns(m_netns, AG_FMT("ip addr add {} dev {}", ipv4_address.to_string(), m_tun_name))) {
             errlog(logger, "Failed to set IPv4 address");
             return;
+        }
+        if (ipv4_address.valid()) {
+            m_ipv4_prefsrc = ipv4_address.get_address_as_string();
         }
 
         auto result = sys_cmd_with_output_netns(m_netns,
@@ -247,16 +249,21 @@ bool ag::VpnLinuxTunnel::setup_routes(int16_t table_id) {
         ipv6_routes.clear();
     }
 
+    // A non-local prefsrc is rejected, so src is set only when the address add succeeded.
+    auto add_ipv4_route = [&](const ag::CidrRange &route) {
+        if (m_ipv4_prefsrc.empty()) {
+            return sys_cmd_netns(
+                    m_netns, AG_FMT("ip ro add {} dev {} table {}", route.to_string(), m_tun_name, table_name));
+        }
+        return sys_cmd_netns(m_netns,
+                AG_FMT("ip ro add {} dev {} src {} table {}", route.to_string(), m_tun_name, m_ipv4_prefsrc,
+                        table_name));
+    };
+
     for (auto &route : ipv4_routes) {
-        if (!sys_cmd_netns(
-                    m_netns, AG_FMT("ip ro add {} dev {} table {}", route.to_string(), m_tun_name, table_name))) {
+        if (!add_ipv4_route(route)) {
             auto splitted = route.split();
-            if (!splitted
-                    || !sys_cmd_netns(m_netns,
-                            AG_FMT("ip ro add {} dev {} table {}", splitted->first.to_string(), m_tun_name, table_name))
-                    || !sys_cmd_netns(m_netns,
-                            AG_FMT("ip ro add {} dev {} table {}", splitted->second.to_string(), m_tun_name,
-                                    table_name))) {
+            if (!splitted || !add_ipv4_route(splitted->first) || !add_ipv4_route(splitted->second)) {
                 return false;
             }
         }
