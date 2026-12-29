@@ -21,10 +21,18 @@ class NativeVpnInterfaceImpl : NativeVpnInterface {
         )
     }
     func start(config: String) throws {
-        self.vpnManager.start(config: config, fallIntoRecovery: false)
+        self.vpnManager.start(config: config, fallIntoRecovery: false) { error in
+            if let error {
+                NSLog("Failed to start the tunnel: \(error.localizedDescription)")
+            }
+        }
     }
     func stop() throws {
-        self.vpnManager.stop()
+        self.vpnManager.stop { error in
+            if let error {
+                NSLog("Failed to stop the tunnel: \(error.localizedDescription)")
+            }
+        }
     }
     func fetchAndApplySubscription(endpointToml: String) throws -> String {
         do {

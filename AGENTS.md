@@ -41,6 +41,7 @@ See [README.md](README.md) for full product details and
 | `platform/linux/` | Linux adapter (C++/CMake, C API library) |
 | `platform/windows/` | Windows adapter (C++/CMake) |
 | `platform/testapp/` | Flutter test application for platform adapters |
+| `platform/macos-sysext-app/` | macOS host app + system extension for the CLI `--sysext` mode (installs and drives a packet-tunnel system extension) |
 | `third-party/` | Vendored dependencies: lwip, pcap_savefile, wintun |
 | `scripts/` | Build helpers, Conan export, version increment, install script version update, git hooks |
 | `cmake/` | CMake modules: unit test helper, Conan bootstrapping/provider |
@@ -80,6 +81,7 @@ CI run means the same configuration built locally.
 | `make reconfigure` | Force a fresh CMake configure, e.g. after changing `CMAKE_ARGS` |
 | `make build_libs` | Bootstrap Conan deps → CMake configure → build `vpnlibs_core` |
 | `make build_trusttunnel_client` | Build the CLI client binary (depends on `build_libs`) |
+| `make build_macos_sysext_app` | macOS only: build the `--sysext` host app and stage it in `$(BUILD_DIR)/trusttunnel/` (requires Xcode, CocoaPods and `platform/apple/build_framework.sh`; not part of `make all`) |
 | `make build_and_export_bin` | Build the client binary and copy it to `$(EXPORT_DIR)` (default `bin/`) |
 | `make all` | Build the client binary; the default target |
 | `make test` | Run all tests (`test-cpp` + `test-rust`) |

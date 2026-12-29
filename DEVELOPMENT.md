@@ -145,6 +145,40 @@ The setup wizard is part of the client binary. Launch it with:
 
 For more information, refer to the [client's README](./trusttunnel/README.md) file.
 
+### macOS system extension app
+
+`--sysext` mode runs the tunnel in a macOS system extension, so the CLI needs the host
+app bundle next to its own binary. The app is not part of `make all`, because it
+requires Xcode and CocoaPods:
+
+```shell
+# Build the frameworks the app links. Run once, and again after Apple adapter changes.
+(cd platform/apple && ./build_framework.sh -macos-only)
+
+# Build the app and stage it next to the CLI binary.
+make build_macos_sysext_app
+```
+
+The app is staged into `$(BUILD_DIR)/trusttunnel/`, which is where
+`$(BUILD_DIR)/trusttunnel/trusttunnel_client --sysext install` looks for it.
+`make build_and_export_bin` copies it into `$(EXPORT_DIR)` together with the binaries.
+
+`install` and `uninstall` write to `/Applications`, which the `admin` group can modify.
+If the account is not in the `admin` group, `sudo` may be required for both (check with
+`test -w /Applications`). After approving the system extension in **System Settings →
+General → Login Items → Network Extensions**, drive the installed app from the CLI:
+
+```shell
+trusttunnel_client --sysext install
+trusttunnel_client --sysext start --config <path/to/configuration/file.toml>
+trusttunnel_client --sysext status
+trusttunnel_client --sysext stop
+trusttunnel_client --sysext uninstall
+```
+
+See the [client's README](./trusttunnel/README.md#macos-system-extension-macos-only) for
+what each subcommand does.
+
 ## Debugging in Docker
 
 For remote debugging with LLDB in a Docker container (useful for Linux debugging from macOS or

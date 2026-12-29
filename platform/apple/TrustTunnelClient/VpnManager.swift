@@ -2,12 +2,16 @@ import Foundation
 import NetworkExtension
 import VpnClientFramework
 
-enum VpnSessionState: Int {
+/// Tunnel state, passed to the `VpnManager` state change callback as the raw value.
+public enum VpnSessionState: Int {
     case disconnected;
     case connecting;
     case connected;
+    /// The connection to the endpoint is lost, the tunnel waits for the next recovery attempt.
     case waiting_recovery;
+    /// The tunnel is reconnecting to the endpoint (`NEVPNStatus.reasserting`).
     case recovering;
+    /// The network is lost, the tunnel waits for it to appear.
     case waiting_for_network;
 }
 
@@ -36,13 +40,27 @@ public struct AppSettings {
     }
 }
 
+/// Errors reported to the completions of `start`, `stop` and `updateConfiguration`.
+public enum VpnManagerError: LocalizedError {
+    /// The tunnel is in a state that does not allow the operation.
+    case wrongState
+
+    public var errorDescription: String? {
+        switch self {
+        case .wrongState:
+            return "The VPN tunnel is in a state that does not allow this operation"
+        }
+    }
+}
+
 /// Logs emitted by VpnManager respect Logger.setCallback.
 /// Set the callback before creating VpnManager if you want to capture logs emitted during initialization.
+/// Every callback and completion (`stateChangeCallback`, `connectionInfoCallback`, and the completions of
+/// `start`, `stop` and `updateConfiguration`) is called on an internal serial queue.
 public final class VpnManager {
     private var apiQueue: DispatchQueue
     private var queue: DispatchQueue
     private var connectionInfoQueue: DispatchQueue
-    private var stopTimer: DispatchSourceTimer?
     private var vpnManager: NETunnelProviderManager?
     private var statusObserver: NSObjectProtocol?
     private let stateChangeCallback: (Int) -> Void
@@ -78,7 +96,9 @@ public final class VpnManager {
             self.fileLogger = nil
         }
         self.apiQueue.async {
-            self.startObservingStatus(manager: self.getManager())
+            let manager = self.getManager()
+            self.startObservingStatus(manager: manager)
+            self.logCurrentStatus(prefix: "initial", manager: manager)
             if !self.appGroup.isEmpty {
                 self.setupConnectionInfoListener()
                 self.processConnectionInfo()
@@ -102,7 +122,6 @@ public final class VpnManager {
         group.enter()
         let timerSource = DispatchSource.makeTimerSource(flags: [], queue: self.queue)
         timerSource.setCancelHandler {
-            self.stopTimer = nil
             group.leave()
         }
         timerSource.setEventHandler {
@@ -114,6 +133,7 @@ public final class VpnManager {
         
 
         NETunnelProviderManager.loadAllFromPreferences { managers, error in
+            defer { timerSource.cancel() }
             guard let managers else {return}
             // Try to find an existing configuration
             let existingManager = managers.first {
@@ -127,7 +147,6 @@ public final class VpnManager {
                 }
                 self.vpnManager = existingManager
             }
-            timerSource.cancel()
         }
         group.wait()
         return self.queue.sync {
@@ -144,19 +163,13 @@ public final class VpnManager {
             queue: .main
         ) { [weak self] _ in
             guard let self else { return }
-            self.queue.sync {
-                if self.stopTimer != nil
-                    && (manager.connection.status == .disconnected || manager.connection.status == .invalid) {
-                    self.cancelStopTimer()
-                }
-            }
             if manager.connection.status == .connected {
                 self.enableOnDemandIfNeeded(manager: manager)
             }
-            self.logCurrentStatus(prefix: "status change", manager: manager)
+            self.apiQueue.async {
+                self.logCurrentStatus(prefix: "status change", manager: manager)
+            }
         }
-        // Log initial status immediately
-        logCurrentStatus(prefix: "initial", manager: manager)
     }
 
     private func stopObservingStatus() {
@@ -169,7 +182,8 @@ public final class VpnManager {
     private func logCurrentStatus(prefix: String, manager: NETunnelProviderManager) {
         let status = manager.connection.status
         logger.info("VPN \(prefix): \(string(for: status))")
-        if let state = Optional(convertVpnState(manager.connection.status)), state >= 0 {
+        let state = convertVpnState(status)
+        if state >= 0 {
             stateChangeCallback(state)
         }
     }
@@ -186,11 +200,6 @@ public final class VpnManager {
         }
     }
     
-    private func cancelStopTimer() {
-        self.stopTimer?.cancel()
-        self.stopTimer = nil
-    }
-
     private func setupConnectionInfoListener() {
         let notificationName = "\(self.bundleIdentifier).\(ConnectionInfoParams.notificationName)" as CFString
 
@@ -270,19 +279,22 @@ public final class VpnManager {
         }
     }
 
+    /// Save and reload `manager`, calling `completionHandler` on `apiQueue`.
     private func reloadManager(manager: NETunnelProviderManager, completionHandler: @escaping ((any Error)?) -> Void) {
         manager.saveToPreferences { error in
             if let error = error {
-                completionHandler(error)
+                self.apiQueue.async { completionHandler(error) }
                 return
             }
-            manager.loadFromPreferences { error in
-                if let error = error {
-                    completionHandler(error)
-                    return
-                }
-                completionHandler(nil)
-            }
+            self.loadManager(manager: manager, completionHandler: completionHandler)
+        }
+    }
+
+    /// Load `manager` from preferences, calling `completionHandler` on `apiQueue`.
+    private func loadManager(manager: NETunnelProviderManager, completionHandler: @escaping ((any Error)?) -> Void) {
+        // The preferences completions are called on the main thread.
+        manager.loadFromPreferences { error in
+            self.apiQueue.async { completionHandler(error) }
         }
     }
 
@@ -312,18 +324,18 @@ public final class VpnManager {
     }
 
     private func updateConfiguration(manager: NETunnelProviderManager,
-                                      config: String!,
+                                      config: String,
                            completionHandler: @escaping ((any Error)?) -> Void) {
         let isAllowedStatus = self.queue.sync {
             return manager.connection.status == .disconnected
                 || manager.connection.status == .invalid
         }
         guard isAllowedStatus else {
-            self.logger.warn("Failed to update configuration: VPN is not in allowed state")
-            completionHandler(nil)
+            self.logger.warn("Failed to update configuration: VPN is not in disconnected state")
+            completionHandler(VpnManagerError.wrongState)
             return
         }
-        manager.loadFromPreferences { error in
+        self.loadManager(manager: manager) { error in
             if let error = error {
                 self.logger.error("Failed to load preferences: \(error)")
                 completionHandler(error)
@@ -381,126 +393,144 @@ public final class VpnManager {
 
     private func deleteConfiguration(manager: NETunnelProviderManager,
                            completionHandler: @escaping ((any Error)?) -> Void) {
-        let isDisconnected = self.queue.sync {
-            return manager.connection.status == .disconnected
+        let status = self.queue.sync {
+            return manager.connection.status
         }
-        guard isDisconnected else {
-            self.logger.warn("Failed to update configuration: VPN is not in disconnected state")
+        // A missing configuration has the `.invalid` status: there is nothing to remove, and
+        // `removeFromPreferences` fails on a manager that was never saved.
+        guard status != .invalid else {
+            self.logger.info("No VPN configuration to delete")
+            self.queue.sync {
+                self.killswitchEnabled = false
+                self.vpnManager = nil
+            }
+            completionHandler(nil)
+            return
+        }
+        guard status == .disconnected else {
+            self.logger.warn("Failed to delete configuration: VPN is not in disconnected state")
+            completionHandler(VpnManagerError.wrongState)
             return
         }
 
         manager.removeFromPreferences { error in
-            if let error = error {
-                self.logger.error("Failed to remove from preferences: \(error)")
-                completionHandler(error)
-                return
-            }
-            completionHandler(nil)
-        }
-    }
-
-    public func updateConfiguration(config: String?) {
-        apiQueue.async {
-            let manager = self.getManager()
-            let group = DispatchGroup()
-            let timerSource = DispatchSource.makeTimerSource(flags: [], queue: self.queue)
-            timerSource.setCancelHandler {
-                self.stopTimer = nil
-                group.leave()
-            }
-            timerSource.setEventHandler {
-                timerSource.cancel()
-            }
-            group.enter()
-            let timeout = DispatchTime.now() + .seconds(15)
-            timerSource.schedule(deadline: timeout)
-            timerSource.resume()
-            if config == nil {
+            self.apiQueue.async {
+                if let error = error {
+                    self.logger.error("Failed to remove from preferences: \(error)")
+                    completionHandler(error)
+                    return
+                }
+                // The configuration is gone, so connect-on-demand rules must not be reinstalled
+                // by a late status change, and the removed manager must not be reused.
                 self.queue.sync {
                     self.killswitchEnabled = false
+                    self.vpnManager = nil
                 }
-                self.deleteConfiguration(manager: manager) { error in
-                    timerSource.cancel()
-                }
-            } else {
-                self.updateConfiguration(manager: manager,
-                                          config: config!) { error in
-                    timerSource.cancel()
-                }
+                completionHandler(nil)
             }
-            group.wait()
         }
     }
 
-    public func start(config: (String), fallIntoRecovery: Bool) {
+    /// Apply `config` to the tunnel configuration, or delete the configuration when
+    /// `config` is `nil`.
+    public func updateConfiguration(config: String?, completion: @escaping ((any Error)?) -> Void = { _ in }) {
+        // `getManager()` may block, so it must not run on the caller's thread.
         apiQueue.async {
             let manager = self.getManager()
-            let group = DispatchGroup()
-            group.enter()
-
-            self.updateConfiguration(manager: manager,
-                                      config: config) { error in
-                if let error = error {
-                    self.logger.error("Failed to start VPN tunnel: \(error)")
-                } else {
-                    do {
-                        // The recovery retry policy applies to this particular start only.
-                        try manager.connection.startVPNTunnel(
-                            options: ["fallIntoRecovery": NSNumber(value: fallIntoRecovery)])
-                        self.logger.info("VPN has been started!")
-                    } catch {
-                        self.logger.error("Failed to start VPN tunnel: \(error)")
-                    }
-                }
-                group.leave()
+            if let config {
+                self.updateConfiguration(manager: manager, config: config, completionHandler: completion)
+            } else {
+                self.deleteConfiguration(manager: manager, completionHandler: completion)
             }
-
-            group.wait()
         }
     }
 
-    public func stop() {
+    /// Apply `config` and ask the tunnel to start, calling `completion` once the request is made:
+    /// `nil` when the start was requested, `wrongState` when the tunnel is not disconnected, or the
+    /// error that prevented the request. The resulting state changes are reported to
+    /// `stateChangeCallback` on the same queue, after `completion`.
+    public func start(config: String, fallIntoRecovery: Bool,
+                      completion: @escaping ((any Error)?) -> Void = { _ in }) {
+        // `getManager()` may block, so it must not run on the caller's thread.
         apiQueue.async {
-            let group = DispatchGroup()
-            let timerSource = DispatchSource.makeTimerSource(flags: [], queue: self.queue)
-            timerSource.setCancelHandler {
-                self.stopTimer = nil
-                group.leave()
+            let manager = self.getManager()
+            self.updateConfiguration(manager: manager, config: config) { error in
+                if let error = error {
+                    self.logger.error("Failed to start VPN tunnel: \(error)")
+                    completion(error)
+                    return
+                }
+                // The tunnel may have been started elsewhere (e.g. by connect-on-demand) while the
+                // configuration was saved. Starting a running tunnel reports no status change, so the
+                // check and the start request must share one `apiQueue` block: a `nil` completion then
+                // guarantees a following state change.
+                let isStopped = self.queue.sync {
+                    let status = manager.connection.status
+                    return status == .disconnected || status == .invalid
+                }
+                guard isStopped else {
+                    self.logger.warn("Failed to start VPN tunnel: VPN is not in disconnected state")
+                    completion(VpnManagerError.wrongState)
+                    return
+                }
+                do {
+                    // The recovery retry policy applies to this particular start only.
+                    try manager.connection.startVPNTunnel(
+                        options: ["fallIntoRecovery": NSNumber(value: fallIntoRecovery)])
+                } catch {
+                    self.logger.error("Failed to start VPN tunnel: \(error)")
+                    completion(error)
+                    return
+                }
+                self.logger.info("VPN has been asked to start")
+                completion(nil)
             }
-            timerSource.setEventHandler {
-                timerSource.cancel()
-            }
-            group.enter()
-            let timeout = DispatchTime.now() + .seconds(15)
-            timerSource.schedule(deadline: timeout)
-            timerSource.resume()
+        }
+    }
+
+    /// Disable connect-on-demand rules and ask the tunnel to stop, calling `completion` once the
+    /// request is made: `nil` when the stop was requested or there is nothing to stop (already
+    /// disconnected or no configuration), the error when the rules cannot be saved. The resulting
+    /// state changes are reported to `stateChangeCallback` on the same queue, after `completion`.
+    public func stop(completion: @escaping ((any Error)?) -> Void = { _ in }) {
+        // `getManager()` may block, so it must not run on the caller's thread.
+        apiQueue.async {
             let manager = self.getManager()
             self.queue.sync {
                 self.killswitchEnabled = false
-                self.stopTimer = timerSource
+            }
+            let status = self.queue.sync {
+                return manager.connection.status
+            }
+            // A missing configuration has the `.invalid` status: there is no tunnel to stop, and
+            // saving the blank manager would fail or persist an empty configuration.
+            guard status != .invalid else {
+                self.logger.info("No VPN configuration to stop")
+                completion(nil)
+                return
             }
             manager.isOnDemandEnabled = false
             manager.onDemandRules = nil
             self.reloadManager(manager: manager) { error in
                 if let error = error {
                     self.logger.error("Failed to stop VPN: \(error)")
-                    self.queue.sync {
-                        self.cancelStopTimer()
-                    }
+                    completion(error)
                     return
                 }
-                self.queue.sync {
-                    if manager.connection.status == .disconnected || manager.connection.status == .invalid {
-                        self.cancelStopTimer()
-                        return
-                    }
+                let isRunning = self.queue.sync {
+                    let status = manager.connection.status
+                    return status != .disconnected && status != .invalid
                 }
-                // Log current status before stopping
+                guard isRunning else {
+                    self.logger.info("VPN is already disconnected")
+                    completion(nil)
+                    return
+                }
                 self.logCurrentStatus(prefix: "pre-stop", manager: manager)
                 manager.connection.stopVPNTunnel()
+                self.logger.info("VPN has been asked to stop")
+                completion(nil)
             }
-            group.wait()
-            self.logger.info("VPN has been stopped!")
         }
     }
 
