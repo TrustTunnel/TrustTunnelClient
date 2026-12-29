@@ -17,11 +17,6 @@ if (CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
     endif ()
 endif ()
 
-# The shared adapter library links the static libraries in, so they must be position-independent.
-if (TARGET vpnlibs_trusttunnel)
-    set_target_properties(vpnlibs_trusttunnel PROPERTIES POSITION_INDEPENDENT_CODE ON)
-endif ()
-
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)

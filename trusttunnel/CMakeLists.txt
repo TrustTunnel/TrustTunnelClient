@@ -33,6 +33,7 @@ set(SOURCE_FILES
         )
 
 add_library(vpnlibs_trusttunnel EXCLUDE_FROM_ALL ${SOURCE_FILES})
+set_target_properties(vpnlibs_trusttunnel PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(vpnlibs_trusttunnel PUBLIC include)
 # Generated version.h wins over anything in the source tree.
 target_include_directories(vpnlibs_trusttunnel BEFORE PUBLIC ${CMAKE_CURRENT_BINARY_DIR}/gen)
