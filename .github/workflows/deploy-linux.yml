@@ -28,6 +28,7 @@ permissions:
 jobs:
   build-linux:
     name: Build library / Linux
+    if: github.repository == 'AdGuardSoftwareLimited/trusttunnel-client'
     runs-on: ubuntu-latest
     container:
       image: adguard/core-libs:2.15
