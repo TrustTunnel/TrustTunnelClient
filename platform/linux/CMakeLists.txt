@@ -47,6 +47,7 @@ add_library(trusttunnel_linux_a STATIC
     src/trusttunnel.cpp
     src/vpn_controller.cpp
 )
+set_target_properties(trusttunnel_linux_a PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(trusttunnel_linux_a
     PUBLIC
         ${TRUSTTUNNEL_LINUX_INCLUDE_DIR}/include
@@ -59,20 +60,14 @@ target_link_libraries(trusttunnel_linux_a
         Threads::Threads
 )
 
-add_library(trusttunnel_linux SHARED
-    src/trusttunnel.cpp
-    src/vpn_controller.cpp
-)
+add_library(trusttunnel_linux SHARED src/trusttunnel.cpp)
 target_include_directories(trusttunnel_linux
-    PUBLIC
-        ${TRUSTTUNNEL_LINUX_INCLUDE_DIR}/include
     PRIVATE
         ${TRUSTTUNNEL_LINUX_INCLUDE_DIR}
 )
 target_link_libraries(trusttunnel_linux
     PRIVATE
-        vpnlibs_trusttunnel
-        Threads::Threads
+        trusttunnel_linux_a
 )
 set_target_properties(trusttunnel_linux PROPERTIES
     OUTPUT_NAME trusttunnel
