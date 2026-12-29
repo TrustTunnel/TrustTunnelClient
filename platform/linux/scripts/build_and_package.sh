@@ -14,7 +14,7 @@ Usage: build_and_package.sh [--version <v>] [--arch <a>] [--build-type <t>] [--b
 Configures and builds the Linux adapter and installs it into a staging directory,
 then packs it as trusttunnel-client-linux-<version>-<arch>.zip under
 platform/linux/artifacts/. The version defaults to $TT_CLIENT_VERSION, then
-`git describe --tags --match 'v*'` without the leading v, then 0.0.0-local.
+`git describe --tags --match 'v*'` without the leading v, then 0.0.0-git.
 
 Options:
   --version <v>       package version override
@@ -92,7 +92,7 @@ if [[ -z "$VERSION" ]]; then
     fi
 fi
 if [[ -z "$VERSION" ]]; then
-    VERSION="0.0.0-local"
+    VERSION="0.0.0-git"
 fi
 
 BUILD_DIR="${BUILD_DIR:-$PLATFORM_DIR/build/$ARCH}"
