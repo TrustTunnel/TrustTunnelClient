@@ -29,7 +29,13 @@ jobs:
   build-linux:
     name: Build library / Linux
     if: github.repository == 'AdGuardSoftwareLimited/trusttunnel-client'
-    runs-on: ubuntu-latest
+    runs-on:
+      - ephemeral
+      - ephemeral-linux
+      - registry.int.agrd.dev/linux/corelibs-builder:@edge
+      - ephemeral-limit-memory-8192
+      - ephemeral-limit-cpu-6
+      - ephemeral-job-key-${{ github.run_id }}-${{ github.job }}-${{ strategy.job-index || 0 }}
     container:
       image: adguard/core-libs:2.15
     outputs:
@@ -94,7 +100,13 @@ jobs:
     if: github.repository == 'AdGuardSoftwareLimited/trusttunnel-client'
     needs: [build-linux]
     environment: linux-gh-packages
-    runs-on: ubuntu-latest
+    runs-on:
+      - ephemeral
+      - ephemeral-linux
+      - registry.int.agrd.dev/linux/corelibs-builder:@edge
+      - ephemeral-limit-memory-8192
+      - ephemeral-limit-cpu-6
+      - ephemeral-job-key-${{ github.run_id }}-${{ github.job }}-${{ strategy.job-index || 0 }}
     steps:
       - name: Download artifact
         uses: actions/download-artifact@v8
