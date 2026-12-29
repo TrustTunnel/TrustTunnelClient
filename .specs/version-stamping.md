@@ -4,7 +4,7 @@ Status: **IMPLEMENTED**
 Related: `cmake/version.cmake`, `trusttunnel/setup_wizard/build.rs`,
 `platform/android/lib/build.gradle.kts`, `platform/apple/build_framework.sh`,
 `platform/apple/TrustTunnelClient.podspec`, `platform/macos-sysext-app/build.sh`,
-`platform/macos-sysext-app/package.sh`
+`platform/macos-sysext-app/package.sh`, `platform/linux/scripts/build_and_package.sh`
 
 ## Problem
 
@@ -40,6 +40,7 @@ builds from a clean tree.
 | Apple podspec | `platform/apple/TrustTunnelClient.podspec` | `resolve_tt_client_version` (env → git describe → fallback) |
 | macOS sysext host app (dev build) | `platform/macos-sysext-app/build.sh` | resolves the version the same way and passes `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION` to `xcodebuild` |
 | macOS sysext host app (release) | `platform/macos-sysext-app/package.sh` | same resolution, then `xcodebuild archive` / `-exportArchive` with the same build-setting overrides |
+| Linux adapter SDK | `platform/linux/scripts/build_and_package.sh` | resolves `--version` → `TT_CLIENT_VERSION` → `git describe` → `0.0.0-git`, then passes `-DTT_CLIENT_VERSION` to CMake |
 
 `cmake/version.cmake` exports three cache vars: `TT_CLIENT_VERSION_FULL` (free
 form, e.g. `1.2.3-beta.4`), `TT_CLIENT_VERSION_CORE` (numeric `X.Y.Z`, for the
@@ -49,7 +50,7 @@ Mach-O framework version) and `TT_CLIENT_VERSION_COMMAS` (`X,Y,Z` for Windows
 ## CI
 
 The build/deploy jobs (`build-console.yml`, `deploy-android.yml`,
-`deploy-apple.yml`) rely on **git describe** (source 3), not the changelog. They
+`deploy-apple.yml`, `deploy-linux.yml`) rely on **git describe** (source 3), not the changelog. They
 check out with `fetch-depth: 0` so tags are available. In the publish flow the
 `tag` job creates `vX.Y.Z` on the merge commit *before* the builds run, so
 `git describe` on that commit returns the exact release version.
