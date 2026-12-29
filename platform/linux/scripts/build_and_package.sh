@@ -111,6 +111,10 @@ echo "BuildDir:  $BUILD_DIR"
 rm -rf "$STAGING_DIR"
 mkdir -p "$ARTIFACTS_DIR"
 
+# CMake is configured directly rather than through the root CMakePresets.json: this script builds
+# from platform/linux/ as the source root and needs a per-run staging prefix and a fixed libdir,
+# which the root presets cannot express. The compiler and build type match the
+# clang-relwithdebinfo preset.
 # shellcheck disable=SC2086
 cmake -S "$PLATFORM_DIR" -B "$BUILD_DIR" -G Ninja \
     -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
