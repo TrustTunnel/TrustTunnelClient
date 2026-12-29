@@ -65,14 +65,9 @@ jobs:
           echo "arch=$(uname -m)" >> "$GITHUB_OUTPUT"
 
       - name: Configure Conan
-        env:
-          CONAN_REPO_URL: ${{ vars.CONAN_REPO_URL }}
         run: |
-          if [ -n "$CONAN_REPO_URL" ]; then
-            conan remote add --index 0 art "$CONAN_REPO_URL" || true
-          else
-            ./scripts/bootstrap_conan_deps.py
-          fi
+          python3 -m pip install conan --upgrade
+          conan remote add --index 0 art ${{ vars.CONAN_REPO_URL }} || true
 
       - name: Build and package
         env:
