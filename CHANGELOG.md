@@ -15,6 +15,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `native_libs_common` is updated from `8.2.6` to `8.2.7`, and `dns-libs` is updated to `2.11.2-4-g1a07c6f5`. `native_libs_common` 8.2.7 fixes a crash when writing to `stdout` or `stderr` fails.
+
 ### Deprecated
 
 ### Removed
