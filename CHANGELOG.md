@@ -24,6 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - Fixed a crash (use-after-free) after a TLS socket with pending output was closed. Also, a TLS socket no longer reports each sent byte two times.
+- Preserve UDP datagram boundaries and the complete IPv6 UDP payload after reassembling IP fragments from TUN.
 
 ### Security
 
