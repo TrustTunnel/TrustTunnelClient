@@ -574,6 +574,12 @@ void Http2Upstream::close_session_inner(std::optional<VpnError> error) {
 }
 
 void Http2Upstream::close_session() {
+    // The multiplexer calls this again after close_session_inner already ran.
+    if (m_socket == nullptr && m_session == nullptr && m_tcp_connections.empty()) {
+        log_upstream(this, dbg, "Closing HTTP/2 session (already closed)");
+        return;
+    }
+
     log_upstream(this, dbg, "...");
 
     m_closing = true;

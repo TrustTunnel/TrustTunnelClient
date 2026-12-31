@@ -3,10 +3,12 @@
 #include <algorithm>
 #include <cassert>
 #include <numeric>
+#include <vector>
 
 #include <magic_enum/magic_enum.hpp>
 
 #include "common/net_utils.h"
+#include "vpn/event_loop.h"
 #include "vpn/internal/vpn_client.h"
 
 #define log_mux(mux_, lvl_, fmt_, ...) lvl_##log((mux_)->m_log, "[{}] " fmt_, (mux_)->id, ##__VA_ARGS__)
@@ -51,7 +53,9 @@ UpstreamMultiplexer::UpstreamMultiplexer(
     m_upstreams_pool.reserve(m_max_upstreams_num);
 }
 
-UpstreamMultiplexer::~UpstreamMultiplexer() = default;
+UpstreamMultiplexer::~UpstreamMultiplexer() {
+    m_deferred_close.reset();
+}
 
 bool UpstreamMultiplexer::init(VpnClient *vpn, ServerHandler handler) {
     if (!this->ServerUpstream::init(vpn, handler)) {
@@ -94,10 +98,13 @@ static void clear_upstreams_map(std::unordered_map<int, std::unique_ptr<Upstream
 }
 
 void UpstreamMultiplexer::close_session() {
+    m_deferred_close.reset();
+
     for (auto &[_, info] : m_upstreams_pool) {
         info->upstream->close_session();
     }
     clear_upstreams_map(m_upstreams_pool);
+    clear_upstreams_map(m_closing_upstreams);
     m_connections.clear();
 
     for (const auto &[conn_id, _] : std::exchange(m_pending_connections, {})) {
@@ -106,6 +113,7 @@ void UpstreamMultiplexer::close_session() {
     }
 
     m_pending_error.reset();
+    m_deferred_close.reset();
 }
 
 uint64_t UpstreamMultiplexer::open_connection(const TunnelAddressPair *addr, int proto, std::string_view app_name) {
@@ -253,20 +261,20 @@ void UpstreamMultiplexer::on_icmp_request(IcmpEchoRequestEvent &event) {
     event.result = -1;
 }
 
-void UpstreamMultiplexer::close_upstream(int upstream_id) {
-    log_ups(this, upstream_id, dbg, "...");
-
-    auto it = m_upstreams_pool.find(upstream_id);
-    if (it == m_upstreams_pool.end()) {
-        log_ups(this, upstream_id, warn, "Upstream not found");
-        assert(0);
+void UpstreamMultiplexer::schedule_deferred_close() {
+    if (m_deferred_close.has_value()) {
         return;
     }
 
-    m_upstreams_pool.erase(it);
+    // Owned by the multiplexer: the destructor and close_session cancel it.
+    m_deferred_close = event_loop::submit(this->vpn->parameters.ev_loop, [this] {
+        this->complete_deferred_close();
+    });
+}
 
-    log_mux(this, dbg, "Remaining upstreams={}, connections={}, pending connections={}", m_upstreams_pool.size(),
-            m_connections.size(), m_pending_connections.size());
+void UpstreamMultiplexer::complete_deferred_close() {
+    m_deferred_close.release();
+    clear_upstreams_map(m_closing_upstreams);
     if (!m_upstreams_pool.empty()) {
         return;
     }
@@ -282,6 +290,24 @@ void UpstreamMultiplexer::close_upstream(int upstream_id) {
     }
 }
 
+void UpstreamMultiplexer::close_upstream(int upstream_id) {
+    log_ups(this, upstream_id, dbg, "...");
+
+    auto it = m_upstreams_pool.find(upstream_id);
+    if (it == m_upstreams_pool.end()) {
+        log_ups(this, upstream_id, dbg, "Upstream not found");
+        return;
+    }
+
+    // Out of the selectable pool now. The handler still has this child on the stack.
+    m_closing_upstreams[upstream_id] = std::move(it->second);
+    m_upstreams_pool.erase(it);
+    schedule_deferred_close();
+
+    log_mux(this, dbg, "Remaining upstreams={}, connections={}, pending connections={}", m_upstreams_pool.size(),
+            m_connections.size(), m_pending_connections.size());
+}
+
 static bool is_fatal_error(const VpnError &error) {
     return error.code == VPN_EC_AUTH_REQUIRED || error.code == VPN_EC_CERTIFICATE_VERIFICATION_FAILED
             || error.code == VPN_EC_CERTIFICATE_NOT_YET_VALID;
@@ -293,6 +319,10 @@ void UpstreamMultiplexer::child_upstream_handler(void *arg, ServerEvent what, vo
 
     auto pool_it = mux->m_upstreams_pool.find(ctx->id);
     if (pool_it == mux->m_upstreams_pool.end()) {
+        if (mux->m_closing_upstreams.count(ctx->id) != 0) {
+            log_ups(mux, ctx->id, dbg, "Got event on closing upstream: {}", magic_enum::enum_name(what));
+            return;
+        }
         log_ups(mux, ctx->id, warn, "Got event on closed or non-existent upstream: {}", magic_enum::enum_name(what));
         assert(0);
         return;
@@ -365,11 +395,20 @@ void UpstreamMultiplexer::child_upstream_handler(void *arg, ServerEvent what, vo
             if (event->error.code != 0) {
                 mux->m_pending_error = event->error;
             }
-            while (!mux->m_upstreams_pool.empty()) {
-                const auto it = mux->m_upstreams_pool.begin();
+            std::vector<int> ids;
+            ids.reserve(mux->m_upstreams_pool.size());
+            for (const auto &[id, _] : mux->m_upstreams_pool) {
+                ids.push_back(id);
+            }
+            for (int id : ids) {
+                auto it = mux->m_upstreams_pool.find(id);
+                if (it == mux->m_upstreams_pool.end()) {
+                    continue;
+                }
                 it->second->upstream->close_session();
-                auto upstream_id = it->first;
-                mux->close_upstream(upstream_id);
+            }
+            for (int id : ids) {
+                mux->close_upstream(id);
             }
         } else {
             log_mux(mux, info, "Error on upstream id={} is non-fatal, closing upstream: ({}) {}", ctx->id,

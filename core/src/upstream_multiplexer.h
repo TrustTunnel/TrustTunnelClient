@@ -46,6 +46,8 @@ private:
 
     std::unordered_map<uint64_t, Connection> m_connections;
     std::unordered_map<int, std::unique_ptr<UpstreamInfo>> m_upstreams_pool;
+    // Closed children stay alive until the next loop turn, but they are not selectable.
+    std::unordered_map<int, std::unique_ptr<UpstreamInfo>> m_closing_upstreams;
     size_t m_max_upstreams_num = DEFAULT_UPSTREAMS_NUM;
     std::unordered_map<uint64_t, PendingConnection> m_pending_connections;
     MakeUpstream m_make_upstream;
@@ -53,6 +55,8 @@ private:
     bool m_session_open = false; // True if session has been opened at least once.
 
     ag::Logger m_log{"UPSTREAM_MUX"};
+    // Declared last so it is cancelled before `m_closing_upstreams` is destroyed.
+    event_loop::AutoTaskId m_deferred_close;
 
     bool init(VpnClient *vpn, ServerHandler handler) override;
     void deinit() override;
@@ -81,6 +85,8 @@ private:
     void proceed_pending_connection(int upstream_id, uint64_t conn_id, const PendingConnection *conn);
     [[nodiscard]] size_t connections_num_by_upstream(int upstream_id) const;
     void close_upstream(int upstream_id);
+    void schedule_deferred_close();
+    void complete_deferred_close();
     void handle_sleep() override;
     void handle_wake() override;
     int kex_group_nid() const override;
